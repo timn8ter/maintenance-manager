@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+
+# Keep local test data and work passwords off GitHub
+*.db
+config.ini
+images/*
+!images/.gitkeep
