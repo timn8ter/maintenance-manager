@@ -1,8 +1,14 @@
+import os
+import shutil
+import uuid
+from datetime import datetime
+from tkinter import filedialog, messagebox
 import customtkinter as ctk
-from database import Database
+from PIL import Image
+from database import Database, IMAGE_DIR
 
 # Set global theme
-ctk.set_appearance_mode("System")  # Follows your OS theme (Dark or Light)
+ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
 
 
@@ -17,6 +23,7 @@ class MaintenanceApp(ctk.CTk):
 
         # 2. Connect to our database layer
         self.db = Database()
+        self.selected_image_path = None
 
         # 3. Configure Grid Layout (Column 0 = Sidebar, Column 1 = Main Area)
         self.grid_columnconfigure(1, weight=1)
@@ -25,7 +32,7 @@ class MaintenanceApp(ctk.CTk):
         # 4. Build the Left Sidebar
         self.sidebar = ctk.CTkFrame(self, width=210, corner_radius=0)
         self.sidebar.grid(row=0, column=0, sticky="nsew")
-        self.sidebar.grid_rowconfigure(5, weight=1)  # Pushes bottom items down
+        self.sidebar.grid_rowconfigure(5, weight=1)
 
         self.logo_label = ctk.CTkLabel(
             self.sidebar, text="🔧 CMMS Pro", font=ctk.CTkFont(size=22, weight="bold")
@@ -47,7 +54,7 @@ class MaintenanceApp(ctk.CTk):
         )
         self.btn_history.grid(row=3, column=0, padx=20, pady=8, sticky="ew")
 
-        # Appearance Mode Switcher at bottom of sidebar
+        # Appearance Mode Switcher
         self.appearance_label = ctk.CTkLabel(self.sidebar, text="Theme:", anchor="w")
         self.appearance_label.grid(row=6, column=0, padx=20, pady=(10, 0), sticky="w")
         self.appearance_menu = ctk.CTkOptionMenu(
@@ -70,7 +77,7 @@ class MaintenanceApp(ctk.CTk):
     def change_theme(self, new_theme):
         ctk.set_appearance_mode(new_theme)
 
-    # ---------------- PAGES ---------------- #
+    # ---------------- DASHBOARD PAGE ---------------- #
 
     def show_dashboard(self):
         self.clear_main()
@@ -80,10 +87,8 @@ class MaintenanceApp(ctk.CTk):
         )
         header.pack(anchor="w", padx=25, pady=(20, 15))
 
-        # Fetch live numbers from database.py
         stats = self.db.get_dashboard_stats()
 
-        # Container for the 3 stat cards
         cards_frame = ctk.CTkFrame(self.main_frame, fg_color="transparent")
         cards_frame.pack(fill="x", padx=20, pady=10)
         cards_frame.grid_columnconfigure((0, 1, 2), weight=1)
@@ -101,19 +106,130 @@ class MaintenanceApp(ctk.CTk):
             card, text=str(count), font=ctk.CTkFont(size=36, weight="bold"), text_color=color
         ).pack(pady=(0, 15))
 
+    # ---------------- CREATE WORK ORDER PAGE ---------------- #
+
     def show_create_wo(self):
         self.clear_main()
-        ctk.CTkLabel(
-            self.main_frame, text="Create New Work Order (Step 4)", font=ctk.CTkFont(size=24, weight="bold")
-        ).pack(pady=40)
+        self.selected_image_path = None
 
-    def show_history(self):
-        self.clear_main()
-        ctk.CTkLabel(
-            self.main_frame, text="Work Orders & History (Step 5)", font=ctk.CTkFont(size=24, weight="bold")
-        ).pack(pady=40)
+        header = ctk.CTkLabel(
+            self.main_frame, text="Create New Work Order", font=ctk.CTkFont(size=26, weight="bold")
+        )
+        header.pack(anchor="w", padx=25, pady=(20, 10))
+
+        # Two-column form layout (Left = Text fields, Right = Photo upload & preview)
+        form_container = ctk.CTkFrame(self.main_frame, fg_color="transparent")
+        form_container.pack(fill="both", expand=True, padx=25, pady=10)
+        form_container.grid_columnconfigure(0, weight=2)
+        form_container.grid_columnconfigure(1, weight=1)
+
+        # Left Column: Inputs
+        left_col = ctk.CTkFrame(form_container, fg_color="transparent")
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 20))
+
+        ctk.CTkLabel(left_col, text="Issue Title *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        self.title_entry = ctk.CTkEntry(left_col, placeholder_text="e.g., Conveyor Belt Misalignment")
+        self.title_entry.pack(fill="x", pady=(2, 12))
+
+        ctk.CTkLabel(left_col, text="Machine / Asset Name *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        self.asset_entry = ctk.CTkEntry(left_col, placeholder_text="e.g., Line 2 Packaging Unit")
+        self.asset_entry.pack(fill="x", pady=(2, 12))
+
+        # Priority & Due Date side-by-side
+        row_frame = ctk.CTkFrame(left_col, fg_color="transparent")
+        row_frame.pack(fill="x", pady=(0, 12))
+        row_frame.grid_columnconfigure((0, 1), weight=1)
+
+        p_frame = ctk.CTkFrame(row_frame, fg_color="transparent")
+        p_frame.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        ctk.CTkLabel(p_frame, text="Priority", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        self.priority_menu = ctk.CTkOptionMenu(p_frame, values=["Low", "Medium", "High", "Critical"])
+        self.priority_menu.set("Medium")
+        self.priority_menu.pack(fill="x", pady=(2, 0))
+
+        d_frame = ctk.CTkFrame(row_frame, fg_color="transparent")
+        d_frame.grid(row=0, column=1, sticky="ew")
+        ctk.CTkLabel(d_frame, text="Due Date (YYYY-MM-DD)", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        self.date_entry = ctk.CTkEntry(d_frame, placeholder_text="2026-12-31")
+        self.date_entry.pack(fill="x", pady=(2, 0))
+
+        ctk.CTkLabel(left_col, text="Detailed Description / Notes", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        self.desc_box = ctk.CTkTextbox(left_col, height=130)
+        self.desc_box.pack(fill="both", expand=True, pady=(2, 15))
+
+        # Right Column: Picture Attachment
+        right_col = ctk.CTkFrame(form_container, corner_radius=10)
+        right_col.grid(row=0, column=1, sticky="nsew", pady=(5, 15))
+
+        ctk.CTkLabel(right_col, text="Equipment Photo", font=ctk.CTkFont(size=16, weight="bold")).pack(pady=(15, 10))
+
+        self.preview_label = ctk.CTkLabel(
+            right_col, text="No picture attached", width=220, height=220,
+            fg_color=("gray85", "gray20"), corner_radius=8
+        )
+        self.preview_label.pack(padx=15, pady=10)
+
+        ctk.CTkButton(right_col, text="Select Picture...", command=self.pick_image).pack(pady=10)
+
+        # Submit Button
+        submit_btn = ctk.CTkButton(
+            self.main_frame, text="Save & Submit Work Order", height=45,
+            fg_color="#2e8b57", hover_color="#246b43", font=ctk.CTkFont(size=16, weight="bold"),
+            command=self.submit_work_order
+        )
+        submit_btn.pack(fill="x", padx=25, pady=(5, 20))
+
+    def pick_image(self):
+        file_path = filedialog.askopenfilename(
+            title="Select Equipment Photo",
+            filetypes=[("Image Files", "*.png *.jpg *.jpeg *.bmp *.webp")]
+        )
+        if not file_path:
+            return
+
+        self.selected_image_path = file_path
+
+        # Generate a thumbnail preview using Pillow + CTkImage
+        img = Image.open(file_path)
+        img.thumbnail((210, 210))
+        ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+        self.preview_label.configure(image=ctk_img, text="")
+        self.preview_label.image = ctk_img
+
+    def submit_work_order(self):
+        title = self.title_entry.get().strip()
+        asset = self.asset_entry.get().strip()
+        priority = self.priority_menu.get()
+        due_date = self.date_entry.get().strip()
+        description = self.desc_box.get("1.0", "end").strip()
+
+        # Basic Validation
+        if not title or not asset:
+            messagebox.showwarning("Missing Info", "Please enter both an Issue Title and Machine/Asset Name.")
+            return
+
+        if due_date:
+            try:
+                datetime.strptime(due_date, "%Y-%m-%d")
+            except ValueError:
+                messagebox.showwarning("Invalid Date", "Due Date must be formatted as YYYY-MM-DD (e.g., 2026-12-31).")
+                return
+
+        # Copy image to the images/ folder using a unique UUID filename
+        saved_filename = ""
+        if self.selected_image_path:
+            ext = os.path.splitext(self.selected_image_path)[1].lower()
+            saved_filename = f"{uuid.uuid4().hex}{ext}"
+            destination = os.path.join(IMAGE_DIR, saved_filename)
+            shutil.copy2(self.selected_image_path, destination)
+
+        try:
+            self.db.create_work_order(title, asset, priority, due_date, description, saved_filename)
+            messagebox.showinfo("Saved", "Work order created successfully!")
+            self.show_dashboard()
+        except Exception as e:
+            messagebox.showerror("Database Error", f"Failed to save work order:\n{e}")
+
+    # ---------------- HISTORY PAGE (NEXT STEP) ---------------- #
 
 
-if __name__ == "__main__":
-    app = MaintenanceApp()
-    app.mainloop()
