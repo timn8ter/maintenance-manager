@@ -6,11 +6,11 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
 from database import Database, IMAGE_DIR
+from history_view import HistoryView
 
 # Set global theme
 ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
-
 
 class MaintenanceApp(ctk.CTk):
     def __init__(self):
@@ -18,8 +18,8 @@ class MaintenanceApp(ctk.CTk):
 
         # 1. Window Setup
         self.title("Maintenance Manager (CMMS)")
-        self.geometry("1000x650")
-        self.minsize(850, 550)
+        self.geometry("1050x680")
+        self.minsize(900, 580)
 
         # 2. Connect to our database layer
         self.db = Database()
@@ -117,7 +117,6 @@ class MaintenanceApp(ctk.CTk):
         )
         header.pack(anchor="w", padx=25, pady=(20, 10))
 
-        # Two-column form layout (Left = Text fields, Right = Photo upload & preview)
         form_container = ctk.CTkFrame(self.main_frame, fg_color="transparent")
         form_container.pack(fill="both", expand=True, padx=25, pady=10)
         form_container.grid_columnconfigure(0, weight=2)
@@ -135,7 +134,6 @@ class MaintenanceApp(ctk.CTk):
         self.asset_entry = ctk.CTkEntry(left_col, placeholder_text="e.g., Line 2 Packaging Unit")
         self.asset_entry.pack(fill="x", pady=(2, 12))
 
-        # Priority & Due Date side-by-side
         row_frame = ctk.CTkFrame(left_col, fg_color="transparent")
         row_frame.pack(fill="x", pady=(0, 12))
         row_frame.grid_columnconfigure((0, 1), weight=1)
@@ -171,7 +169,6 @@ class MaintenanceApp(ctk.CTk):
 
         ctk.CTkButton(right_col, text="Select Picture...", command=self.pick_image).pack(pady=10)
 
-        # Submit Button
         submit_btn = ctk.CTkButton(
             self.main_frame, text="Save & Submit Work Order", height=45,
             fg_color="#2e8b57", hover_color="#246b43", font=ctk.CTkFont(size=16, weight="bold"),
@@ -188,8 +185,6 @@ class MaintenanceApp(ctk.CTk):
             return
 
         self.selected_image_path = file_path
-
-        # Generate a thumbnail preview using Pillow + CTkImage
         img = Image.open(file_path)
         img.thumbnail((210, 210))
         ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
@@ -203,7 +198,6 @@ class MaintenanceApp(ctk.CTk):
         due_date = self.date_entry.get().strip()
         description = self.desc_box.get("1.0", "end").strip()
 
-        # Basic Validation
         if not title or not asset:
             messagebox.showwarning("Missing Info", "Please enter both an Issue Title and Machine/Asset Name.")
             return
@@ -215,7 +209,6 @@ class MaintenanceApp(ctk.CTk):
                 messagebox.showwarning("Invalid Date", "Due Date must be formatted as YYYY-MM-DD (e.g., 2026-12-31).")
                 return
 
-        # Copy image to the images/ folder using a unique UUID filename
         saved_filename = ""
         if self.selected_image_path:
             ext = os.path.splitext(self.selected_image_path)[1].lower()
@@ -230,6 +223,13 @@ class MaintenanceApp(ctk.CTk):
         except Exception as e:
             messagebox.showerror("Database Error", f"Failed to save work order:\n{e}")
 
-    # ---------------- HISTORY PAGE (NEXT STEP) ---------------- #
+    # ---------------- HISTORY PAGE ---------------- #
 
+    def show_history(self):
+        self.clear_main()
+        view = HistoryView(self.main_frame, self.db)
+        view.pack(fill="both", expand=True)
 
+if __name__ == "__main__":
+    app = MaintenanceApp()
+    app.mainloop()
