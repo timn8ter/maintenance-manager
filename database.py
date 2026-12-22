@@ -13,10 +13,10 @@ def get_app_dir():
 APP_DIR = get_app_dir()
 CONFIG_PATH = os.path.join(APP_DIR, "config.ini")
 IMAGE_DIR = os.path.join(APP_DIR, "images")
+MANUAL_DIR = os.path.join(APP_DIR, "manuals")
 
-# Ensure the images folder exists
 os.makedirs(IMAGE_DIR, exist_ok=True)
-
+os.makedirs(MANUAL_DIR, exist_ok=True)
 
 class Database:
     def __init__(self):
@@ -45,7 +45,6 @@ class Database:
     def _execute(self, query, params=(), fetch=False):
         """Internal helper to run queries across either SQLite or PostgreSQL."""
         if self.mode == "local":
-            # Convert PostgreSQL '%s' placeholders to SQLite '?'
             query = query.replace("%s", "?")
 
         conn = self.get_connection()
@@ -59,13 +58,13 @@ class Database:
         return result
 
     def init_db(self):
-        """Creates the work_orders table if it doesn't exist yet."""
+        """Creates all required tables if they do not exist yet."""
         if self.mode == "network":
             id_col = "id SERIAL PRIMARY KEY"
         else:
             id_col = "id INTEGER PRIMARY KEY AUTOINCREMENT"
 
-        query = f"""
+        self._execute(f"""
             CREATE TABLE IF NOT EXISTS work_orders (
                 {id_col},
                 title TEXT NOT NULL,
@@ -78,8 +77,50 @@ class Database:
                 created_at TEXT,
                 completed_at TEXT
             )
+        """)
+
+        self._execute(f"""
+            CREATE TABLE IF NOT EXISTS equipment (
+                {id_col},
+                asset_name TEXT NOT NULL UNIQUE,
+                department TEXT,
+                manufacturer TEXT,
+                model TEXT,
+                serial_number TEXT,
+                notes TEXT,
+                image_filename TEXT,
+                manual_filename TEXT,
+                created_at TEXT
+            )
+        """)
+
+        try:
+            self._execute("ALTER TABLE equipment ADD COLUMN manual_filename TEXT")
+        except Exception:
+            pass
+
+    def add_equipment(self, asset_name, department, manufacturer, model, serial_number, notes, image_filename="", manual_filename=""):
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        query = """
+            INSERT INTO equipment 
+            (asset_name, department, manufacturer, model, serial_number, notes, image_filename, manual_filename, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
-        self._execute(query)
+        self._execute(query, (asset_name, department, manufacturer, model, serial_number, notes, image_filename, manual_filename, now))
+
+    def get_all_equipment(self, search_query=""):
+        query = """
+            SELECT id, asset_name, department, manufacturer, model, serial_number, notes, image_filename, manual_filename, created_at
+            FROM equipment WHERE 1=1
+        """
+        params = []
+        if search_query:
+            query += " AND (asset_name LIKE %s OR department LIKE %s OR manufacturer LIKE %s OR serial_number LIKE %s)"
+            wildcard = f"%{search_query}%"
+            params.extend([wildcard, wildcard, wildcard, wildcard])
+
+        query += " ORDER BY asset_name ASC"
+        return self._execute(query, tuple(params), fetch=True)
 
     def create_work_order(self, title, asset, priority, due_date, description, image_filename=""):
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

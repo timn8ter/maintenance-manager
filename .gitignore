@@ -10,3 +10,6 @@ dist/
 config.ini
 images/*
 !images/.gitkeep
+
+manuals/*
+!manuals/.gitkeep

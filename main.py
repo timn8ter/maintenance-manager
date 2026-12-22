@@ -7,8 +7,8 @@ import customtkinter as ctk
 from PIL import Image
 from database import Database, IMAGE_DIR
 from history_view import HistoryView
+from equipment_view import EquipmentView
 
-# Set global theme
 ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
 
@@ -16,23 +16,20 @@ class MaintenanceApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        # 1. Window Setup
         self.title("Maintenance Manager (CMMS)")
-        self.geometry("1050x680")
-        self.minsize(900, 580)
+        self.geometry("1080x700")
+        self.minsize(920, 600)
 
-        # 2. Connect to our database layer
         self.db = Database()
         self.selected_image_path = None
 
-        # 3. Configure Grid Layout (Column 0 = Sidebar, Column 1 = Main Area)
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
 
-        # 4. Build the Left Sidebar
-        self.sidebar = ctk.CTkFrame(self, width=210, corner_radius=0)
+        # Left Sidebar
+        self.sidebar = ctk.CTkFrame(self, width=215, corner_radius=0)
         self.sidebar.grid(row=0, column=0, sticky="nsew")
-        self.sidebar.grid_rowconfigure(5, weight=1)
+        self.sidebar.grid_rowconfigure(6, weight=1)
 
         self.logo_label = ctk.CTkLabel(
             self.sidebar, text="🔧 CMMS Pro", font=ctk.CTkFont(size=22, weight="bold")
@@ -54,23 +51,26 @@ class MaintenanceApp(ctk.CTk):
         )
         self.btn_history.grid(row=3, column=0, padx=20, pady=8, sticky="ew")
 
-        # Appearance Mode Switcher
+        self.btn_equipment = ctk.CTkButton(
+            self.sidebar, text="Equipment Registry", height=40, command=self.show_equipment
+        )
+        self.btn_equipment.grid(row=4, column=0, padx=20, pady=8, sticky="ew")
+
+        # Theme Switcher
         self.appearance_label = ctk.CTkLabel(self.sidebar, text="Theme:", anchor="w")
-        self.appearance_label.grid(row=6, column=0, padx=20, pady=(10, 0), sticky="w")
+        self.appearance_label.grid(row=7, column=0, padx=20, pady=(10, 0), sticky="w")
         self.appearance_menu = ctk.CTkOptionMenu(
             self.sidebar, values=["System", "Dark", "Light"], command=self.change_theme
         )
-        self.appearance_menu.grid(row=7, column=0, padx=20, pady=(5, 20), sticky="ew")
+        self.appearance_menu.grid(row=8, column=0, padx=20, pady=(5, 20), sticky="ew")
 
-        # 5. Build the Right Main Container
+        # Right Main Container
         self.main_frame = ctk.CTkFrame(self, corner_radius=10)
         self.main_frame.grid(row=0, column=1, sticky="nsew", padx=20, pady=20)
 
-        # Load the Dashboard first
         self.show_dashboard()
 
     def clear_main(self):
-        """Removes all widgets from the right-hand panel before drawing a new page."""
         for widget in self.main_frame.winfo_children():
             widget.destroy()
 
@@ -122,7 +122,6 @@ class MaintenanceApp(ctk.CTk):
         form_container.grid_columnconfigure(0, weight=2)
         form_container.grid_columnconfigure(1, weight=1)
 
-        # Left Column: Inputs
         left_col = ctk.CTkFrame(form_container, fg_color="transparent")
         left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 20))
 
@@ -131,8 +130,15 @@ class MaintenanceApp(ctk.CTk):
         self.title_entry.pack(fill="x", pady=(2, 12))
 
         ctk.CTkLabel(left_col, text="Machine / Asset Name *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        self.asset_entry = ctk.CTkEntry(left_col, placeholder_text="e.g., Line 2 Packaging Unit")
-        self.asset_entry.pack(fill="x", pady=(2, 12))
+        registered_machines = [eq[1] for eq in self.db.get_all_equipment()]
+        self.asset_combo = ctk.CTkComboBox(
+            left_col, values=registered_machines if registered_machines else ["Enter or register a machine..."]
+        )
+        if registered_machines:
+            self.asset_combo.set(registered_machines[0])
+        else:
+            self.asset_combo.set("")
+        self.asset_combo.pack(fill="x", pady=(2, 12))
 
         row_frame = ctk.CTkFrame(left_col, fg_color="transparent")
         row_frame.pack(fill="x", pady=(0, 12))
@@ -193,7 +199,7 @@ class MaintenanceApp(ctk.CTk):
 
     def submit_work_order(self):
         title = self.title_entry.get().strip()
-        asset = self.asset_entry.get().strip()
+        asset = self.asset_combo.get().strip()
         priority = self.priority_menu.get()
         due_date = self.date_entry.get().strip()
         description = self.desc_box.get("1.0", "end").strip()
@@ -223,11 +229,16 @@ class MaintenanceApp(ctk.CTk):
         except Exception as e:
             messagebox.showerror("Database Error", f"Failed to save work order:\n{e}")
 
-    # ---------------- HISTORY PAGE ---------------- #
+    # ---------------- HISTORY & EQUIPMENT PAGES ---------------- #
 
     def show_history(self):
         self.clear_main()
         view = HistoryView(self.main_frame, self.db)
+        view.pack(fill="both", expand=True)
+
+    def show_equipment(self):
+        self.clear_main()
+        view = EquipmentView(self.main_frame, self.db)
         view.pack(fill="both", expand=True)
 
 if __name__ == "__main__":
