@@ -2,7 +2,7 @@ import configparser
 import os
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 def get_app_dir():
     """Finds the exact folder where the script or compiled .exe lives."""
@@ -59,10 +59,7 @@ class Database:
 
     def init_db(self):
         """Creates all required tables if they do not exist yet."""
-        if self.mode == "network":
-            id_col = "id SERIAL PRIMARY KEY"
-        else:
-            id_col = "id INTEGER PRIMARY KEY AUTOINCREMENT"
+        id_col = "id SERIAL PRIMARY KEY" if self.mode == "network" else "id INTEGER PRIMARY KEY AUTOINCREMENT"
 
         self._execute(f"""
             CREATE TABLE IF NOT EXISTS work_orders (
@@ -74,10 +71,15 @@ class Database:
                 due_date TEXT,
                 description TEXT,
                 image_filename TEXT,
+                pm_template_id INTEGER,
                 created_at TEXT,
                 completed_at TEXT
             )
         """)
+        try:
+            self._execute("ALTER TABLE work_orders ADD COLUMN pm_template_id INTEGER")
+        except Exception:
+            pass
 
         self._execute(f"""
             CREATE TABLE IF NOT EXISTS equipment (
@@ -94,10 +96,28 @@ class Database:
             )
         """)
 
-        try:
-            self._execute("ALTER TABLE equipment ADD COLUMN manual_filename TEXT")
-        except Exception:
-            pass
+        self._execute(f"""
+            CREATE TABLE IF NOT EXISTS pm_templates (
+                {id_col},
+                title TEXT NOT NULL,
+                asset_name TEXT NOT NULL,
+                frequency_days INTEGER NOT NULL,
+                priority TEXT DEFAULT 'Medium',
+                next_due_date TEXT NOT NULL,
+                steps_text TEXT,
+                created_at TEXT
+            )
+        """)
+
+        self._execute(f"""
+            CREATE TABLE IF NOT EXISTS work_order_steps (
+                {id_col},
+                work_order_id INTEGER NOT NULL,
+                step_order INTEGER NOT NULL,
+                step_text TEXT NOT NULL,
+                is_completed INTEGER DEFAULT 0
+            )
+        """)
 
     def add_equipment(self, asset_name, department, manufacturer, model, serial_number, notes, image_filename="", manual_filename=""):
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -121,6 +141,80 @@ class Database:
 
         query += " ORDER BY asset_name ASC"
         return self._execute(query, tuple(params), fetch=True)
+
+    def add_pm_template(self, title, asset_name, frequency_days, priority, next_due_date, steps_list):
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        steps_text = "\n".join(steps_list)
+        query = """
+            INSERT INTO pm_templates (title, asset_name, frequency_days, priority, next_due_date, steps_text, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """
+        self._execute(query, (title, asset_name, frequency_days, priority, next_due_date, steps_text, now))
+
+    def get_all_pm_templates(self):
+        return self._execute(
+            "SELECT id, title, asset_name, frequency_days, priority, next_due_date, steps_text FROM pm_templates ORDER BY next_due_date ASC",
+            fetch=True
+        )
+
+    def generate_wo_from_pm(self, pm_id):
+        rows = self._execute(
+            "SELECT id, title, asset_name, frequency_days, priority, next_due_date, steps_text FROM pm_templates WHERE id = %s",
+            (pm_id,), fetch=True
+        )
+        if not rows:
+            return
+        _, title, asset_name, freq_days, priority, due_date, steps_text = rows[0]
+
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        desc = f"Scheduled Preventative Maintenance (Every {freq_days} days)"
+
+        conn = self.get_connection()
+        cur = conn.cursor()
+        if self.mode == "network":
+            cur.execute(
+                """INSERT INTO work_orders (title, asset, priority, status, due_date, description, pm_template_id, created_at)
+                   VALUES (%s, %s, %s, 'Open', %s, %s, %s, %s) RETURNING id""",
+                (f"[PM] {title}", asset_name, priority, due_date, desc, pm_id, now)
+            )
+            new_wo_id = cur.fetchone()[0]
+        else:
+            cur.execute(
+                """INSERT INTO work_orders (title, asset, priority, status, due_date, description, pm_template_id, created_at)
+                   VALUES (?, ?, ?, 'Open', ?, ?, ?, ?)""",
+                (f"[PM] {title}", asset_name, priority, due_date, desc, pm_id, now)
+            )
+            new_wo_id = cur.lastrowid
+
+        steps = [s.strip() for s in (steps_text or "").splitlines() if s.strip()]
+        for idx, step in enumerate(steps, start=1):
+            q = "INSERT INTO work_order_steps (work_order_id, step_order, step_text, is_completed) VALUES (%s, %s, %s, 0)"
+            if self.mode == "local":
+                q = q.replace("%s", "?")
+            cur.execute(q, (new_wo_id, idx, step))
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
+        try:
+            base_dt = datetime.strptime(due_date, "%Y-%m-%d")
+        except ValueError:
+            base_dt = datetime.now()
+        next_dt = (base_dt + timedelta(days=int(freq_days))).strftime("%Y-%m-%d")
+        self._execute("UPDATE pm_templates SET next_due_date = %s WHERE id = %s", (next_dt, pm_id))
+
+    def get_wo_steps(self, wo_id):
+        return self._execute(
+            "SELECT id, step_order, step_text, is_completed FROM work_order_steps WHERE work_order_id = %s ORDER BY step_order ASC",
+            (wo_id,), fetch=True
+        )
+
+    def toggle_wo_step(self, step_id, is_completed):
+        self._execute(
+            "UPDATE work_order_steps SET is_completed = %s WHERE id = %s",
+            (1 if is_completed else 0, step_id)
+        )
 
     def create_work_order(self, title, asset, priority, due_date, description, image_filename=""):
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

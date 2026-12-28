@@ -3,7 +3,7 @@ from tkinter import messagebox
 import customtkinter as ctk
 from PIL import Image
 from database import IMAGE_DIR
-
+from pdf_export import export_work_order_pdf
 
 class HistoryView(ctk.CTkFrame):
     def __init__(self, parent, db):
@@ -15,7 +15,6 @@ class HistoryView(ctk.CTkFrame):
         )
         header.pack(anchor="w", padx=25, pady=(20, 10))
 
-        # Filter & Search Bar
         filter_bar = ctk.CTkFrame(self, fg_color="transparent")
         filter_bar.pack(fill="x", padx=25, pady=(0, 10))
 
@@ -31,7 +30,6 @@ class HistoryView(ctk.CTkFrame):
         self.search_entry.pack(side="left", padx=(0, 10))
         self.search_entry.bind("<KeyRelease>", lambda _: self.refresh_list())
 
-        # Scrollable List Container
         self.wo_scroll = ctk.CTkScrollableFrame(self)
         self.wo_scroll.pack(fill="both", expand=True, padx=25, pady=(5, 20))
 
@@ -60,6 +58,7 @@ class HistoryView(ctk.CTkFrame):
 
         for row in orders:
             wo_id, title, asset, priority, wo_status, due_date, desc, img_file, created_at, completed_at = row
+            steps = self.db.get_wo_steps(wo_id)
 
             card = ctk.CTkFrame(self.wo_scroll, corner_radius=8)
             card.pack(fill="x", pady=5, padx=5)
@@ -71,8 +70,13 @@ class HistoryView(ctk.CTkFrame):
             ctk.CTkLabel(info_frame, text=top_line, font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w")
 
             due_text = f"Due: {due_date}" if due_date else "No due date"
-            photo_badge = "  |  📷 Photo Attached" if img_file else ""
-            sub_line = f"Status: {wo_status}  |  Priority: {priority}  |  {due_text}{photo_badge}"
+            photo_badge = "  |  Photo" if img_file else ""
+            step_badge = ""
+            if steps:
+                done_cnt = sum(1 for s in steps if s[3] == 1)
+                step_badge = f"  |  Checklist: {done_cnt}/{len(steps)}"
+
+            sub_line = f"Status: {wo_status}  |  Priority: {priority}  |  {due_text}{step_badge}{photo_badge}"
             ctk.CTkLabel(
                 info_frame, text=sub_line, font=ctk.CTkFont(size=12),
                 text_color=priority_colors.get(priority, "gray")
@@ -103,13 +107,34 @@ class HistoryView(ctk.CTkFrame):
 
         popup = ctk.CTkToplevel(self)
         popup.title(f"Work Order #{wo_id} Details")
-        popup.geometry("620x580")
+        popup.geometry("640x640")
         popup.grab_set()
+
+        def on_close():
+            popup.destroy()
+            self.refresh_list()
+
+        popup.protocol("WM_DELETE_WINDOW", on_close)
 
         scroll = ctk.CTkScrollableFrame(popup)
         scroll.pack(fill="both", expand=True, padx=15, pady=15)
 
-        ctk.CTkLabel(scroll, text=f"#{wo_id}: {title}", font=ctk.CTkFont(size=22, weight="bold")).pack(anchor="w", pady=(5, 2))
+        # Header + Print Button
+        hdr_row = ctk.CTkFrame(scroll, fg_color="transparent")
+        hdr_row.pack(fill="x", pady=(5, 2))
+
+        ctk.CTkLabel(hdr_row, text=f"#{wo_id}: {title}", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
+
+        def print_this_wo():
+            latest_steps = self.db.get_wo_steps(wo_id)
+            export_work_order_pdf(row, latest_steps)
+
+        ctk.CTkButton(
+            hdr_row, text="Print / Export PDF", width=140,
+            fg_color="#1f6aa5", font=ctk.CTkFont(weight="bold"),
+            command=print_this_wo
+        ).pack(side="right")
+
         ctk.CTkLabel(scroll, text=f"Machine / Asset: {asset}", font=ctk.CTkFont(size=15)).pack(anchor="w", pady=(0, 10))
 
         meta_text = (
@@ -123,8 +148,29 @@ class HistoryView(ctk.CTkFrame):
             fg_color=("gray88", "gray20"), corner_radius=8, padx=12, pady=10
         ).pack(fill="x", pady=8)
 
-        ctk.CTkLabel(scroll, text="Description / Notes:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(10, 2))
-        desc_display = ctk.CTkTextbox(scroll, height=100)
+        steps = self.db.get_wo_steps(wo_id)
+        if steps:
+            ctk.CTkLabel(
+                scroll, text="Preventative Maintenance Checklist:", font=ctk.CTkFont(size=15, weight="bold")
+            ).pack(anchor="w", pady=(10, 5))
+
+            checklist_box = ctk.CTkFrame(scroll, corner_radius=8, fg_color=("gray90", "gray18"))
+            checklist_box.pack(fill="x", pady=(0, 15), ipadx=10, ipady=8)
+
+            for step_id, step_order, step_text, is_done in steps:
+                var = ctk.IntVar(value=is_done)
+                cb = ctk.CTkCheckBox(
+                    checklist_box,
+                    text=f"{step_order}. {step_text}",
+                    variable=var,
+                    command=lambda sid=step_id, v=var: self.db.toggle_wo_step(sid, v.get())
+                )
+                if wo_status == "Completed":
+                    cb.configure(state="disabled")
+                cb.pack(anchor="w", padx=12, pady=4)
+
+        ctk.CTkLabel(scroll, text="Description / Notes:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
+        desc_display = ctk.CTkTextbox(scroll, height=90)
         desc_display.insert("1.0", desc or "No description provided.")
         desc_display.configure(state="disabled")
         desc_display.pack(fill="x", pady=(0, 15))
@@ -139,6 +185,3 @@ class HistoryView(ctk.CTkFrame):
                 img_lbl = ctk.CTkLabel(scroll, image=ctk_img, text="")
                 img_lbl.image = ctk_img
                 img_lbl.pack(pady=5)
-            else:
-                ctk.CTkLabel(scroll, text=f"Image file missing: {img_file}", text_color="#d9534f").pack(pady=10)
-

@@ -8,6 +8,7 @@ from PIL import Image
 from database import Database, IMAGE_DIR
 from history_view import HistoryView
 from equipment_view import EquipmentView
+from pm_view import PMView
 
 ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
@@ -17,8 +18,8 @@ class MaintenanceApp(ctk.CTk):
         super().__init__()
 
         self.title("Maintenance Manager (CMMS)")
-        self.geometry("1080x700")
-        self.minsize(920, 600)
+        self.geometry("1100x720")
+        self.minsize(940, 620)
 
         self.db = Database()
         self.selected_image_path = None
@@ -27,9 +28,9 @@ class MaintenanceApp(ctk.CTk):
         self.grid_rowconfigure(0, weight=1)
 
         # Left Sidebar
-        self.sidebar = ctk.CTkFrame(self, width=215, corner_radius=0)
+        self.sidebar = ctk.CTkFrame(self, width=220, corner_radius=0)
         self.sidebar.grid(row=0, column=0, sticky="nsew")
-        self.sidebar.grid_rowconfigure(6, weight=1)
+        self.sidebar.grid_rowconfigure(7, weight=1)
 
         self.logo_label = ctk.CTkLabel(
             self.sidebar, text="🔧 CMMS Pro", font=ctk.CTkFont(size=22, weight="bold")
@@ -51,18 +52,23 @@ class MaintenanceApp(ctk.CTk):
         )
         self.btn_history.grid(row=3, column=0, padx=20, pady=8, sticky="ew")
 
+        self.btn_pm = ctk.CTkButton(
+            self.sidebar, text="PM Schedules", height=40, command=self.show_pm
+        )
+        self.btn_pm.grid(row=4, column=0, padx=20, pady=8, sticky="ew")
+
         self.btn_equipment = ctk.CTkButton(
             self.sidebar, text="Equipment Registry", height=40, command=self.show_equipment
         )
-        self.btn_equipment.grid(row=4, column=0, padx=20, pady=8, sticky="ew")
+        self.btn_equipment.grid(row=5, column=0, padx=20, pady=8, sticky="ew")
 
         # Theme Switcher
         self.appearance_label = ctk.CTkLabel(self.sidebar, text="Theme:", anchor="w")
-        self.appearance_label.grid(row=7, column=0, padx=20, pady=(10, 0), sticky="w")
+        self.appearance_label.grid(row=8, column=0, padx=20, pady=(10, 0), sticky="w")
         self.appearance_menu = ctk.CTkOptionMenu(
             self.sidebar, values=["System", "Dark", "Light"], command=self.change_theme
         )
-        self.appearance_menu.grid(row=8, column=0, padx=20, pady=(5, 20), sticky="ew")
+        self.appearance_menu.grid(row=9, column=0, padx=20, pady=(5, 20), sticky="ew")
 
         # Right Main Container
         self.main_frame = ctk.CTkFrame(self, corner_radius=10)
@@ -161,7 +167,6 @@ class MaintenanceApp(ctk.CTk):
         self.desc_box = ctk.CTkTextbox(left_col, height=130)
         self.desc_box.pack(fill="both", expand=True, pady=(2, 15))
 
-        # Right Column: Picture Attachment
         right_col = ctk.CTkFrame(form_container, corner_radius=10)
         right_col.grid(row=0, column=1, sticky="nsew", pady=(5, 15))
 
@@ -229,11 +234,16 @@ class MaintenanceApp(ctk.CTk):
         except Exception as e:
             messagebox.showerror("Database Error", f"Failed to save work order:\n{e}")
 
-    # ---------------- HISTORY & EQUIPMENT PAGES ---------------- #
+    # ---------------- NAVIGATION PAGES ---------------- #
 
     def show_history(self):
         self.clear_main()
         view = HistoryView(self.main_frame, self.db)
+        view.pack(fill="both", expand=True)
+
+    def show_pm(self):
+        self.clear_main()
+        view = PMView(self.main_frame, self.db)
         view.pack(fill="both", expand=True)
 
     def show_equipment(self):
