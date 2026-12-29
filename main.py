@@ -1,14 +1,13 @@
 import os
-import shutil
-import uuid
 from datetime import datetime
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
-from database import Database, IMAGE_DIR
+from database import Database
 from history_view import HistoryView
 from equipment_view import EquipmentView
 from pm_view import PMView
+from image_helpers import copy_images_to_storage, serialize_image_list
 
 ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
@@ -22,7 +21,7 @@ class MaintenanceApp(ctk.CTk):
         self.minsize(960, 640)
 
         self.db = Database()
-        self.selected_image_path = None
+        self.selected_image_paths = []
         self.current_page = "dashboard"
 
         self.grid_columnconfigure(1, weight=1)
@@ -79,10 +78,9 @@ class MaintenanceApp(ctk.CTk):
         self.auto_refresh_loop()
 
     def auto_refresh_loop(self):
-        """Refreshes the Dashboard every 30 seconds for multi-user network sync."""
         if self.current_page == "dashboard":
             self.show_dashboard()
-        self.after(30000, self.auto_refresh_loop)
+        self.after(600000, self.auto_refresh_loop)
 
     def clear_main(self):
         for widget in self.main_frame.winfo_children():
@@ -149,7 +147,6 @@ class MaintenanceApp(ctk.CTk):
         tables_wrap.grid_columnconfigure(1, weight=2)
         tables_wrap.grid_rowconfigure(0, weight=1)
 
-        # Left Table: Active & Overdue Work Orders
         wo_panel = ctk.CTkFrame(tables_wrap, corner_radius=10)
         wo_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
 
@@ -189,7 +186,6 @@ class MaintenanceApp(ctk.CTk):
                     command=lambda f="Overdue" if is_overdue else "Open": self.show_history(initial_filter=f)
                 ).pack(side="right", padx=10)
 
-        # Right Table: Upcoming PM Schedules (Due within 14 days)
         pm_panel = ctk.CTkFrame(tables_wrap, corner_radius=10)
         pm_panel.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
 
@@ -239,7 +235,7 @@ class MaintenanceApp(ctk.CTk):
     def show_create_wo(self):
         self.current_page = "create"
         self.clear_main()
-        self.selected_image_path = None
+        self.selected_image_paths = []
 
         header = ctk.CTkLabel(
             self.main_frame, text="Create New Work Order", font=ctk.CTkFont(size=26, weight="bold")
@@ -290,18 +286,16 @@ class MaintenanceApp(ctk.CTk):
         self.desc_box = ctk.CTkTextbox(left_col, height=130)
         self.desc_box.pack(fill="both", expand=True, pady=(2, 15))
 
+        # Right Column: Multi-Picture Attachment Gallery
         right_col = ctk.CTkFrame(form_container, corner_radius=10)
         right_col.grid(row=0, column=1, sticky="nsew", pady=(5, 15))
 
-        ctk.CTkLabel(right_col, text="Equipment Photo", font=ctk.CTkFont(size=16, weight="bold")).pack(pady=(15, 10))
+        ctk.CTkLabel(right_col, text="Equipment Photos", font=ctk.CTkFont(size=16, weight="bold")).pack(pady=(12, 6))
+        ctk.CTkButton(right_col, text="+ Add Pictures...", command=self.pick_images).pack(pady=(0, 8))
 
-        self.preview_label = ctk.CTkLabel(
-            right_col, text="No picture attached", width=220, height=220,
-            fg_color=("gray85", "gray20"), corner_radius=8
-        )
-        self.preview_label.pack(padx=15, pady=10)
-
-        ctk.CTkButton(right_col, text="Select Picture...", command=self.pick_image).pack(pady=10)
+        self.photo_gallery = ctk.CTkScrollableFrame(right_col, height=240)
+        self.photo_gallery.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.refresh_new_wo_gallery()
 
         submit_btn = ctk.CTkButton(
             self.main_frame, text="Save & Submit Work Order", height=45,
@@ -310,20 +304,43 @@ class MaintenanceApp(ctk.CTk):
         )
         submit_btn.pack(fill="x", padx=25, pady=(5, 20))
 
-    def pick_image(self):
-        file_path = filedialog.askopenfilename(
-            title="Select Equipment Photo",
+    def pick_images(self):
+        paths = filedialog.askopenfilenames(
+            title="Select Equipment Photos (Hold Ctrl/Shift for multiple)",
             filetypes=[("Image Files", "*.png *.jpg *.jpeg *.bmp *.webp")]
         )
-        if not file_path:
+        if paths:
+            for p in paths:
+                if p not in self.selected_image_paths:
+                    self.selected_image_paths.append(p)
+            self.refresh_new_wo_gallery()
+
+    def refresh_new_wo_gallery(self):
+        for w in self.photo_gallery.winfo_children():
+            w.destroy()
+
+        if not self.selected_image_paths:
+            ctk.CTkLabel(self.photo_gallery, text="No pictures attached", text_color="gray").pack(pady=40)
             return
 
-        self.selected_image_path = file_path
-        img = Image.open(file_path)
-        img.thumbnail((210, 210))
-        ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
-        self.preview_label.configure(image=ctk_img, text="")
-        self.preview_label.image = ctk_img
+        for idx, path in enumerate(self.selected_image_paths):
+            row_f = ctk.CTkFrame(self.photo_gallery, corner_radius=6)
+            row_f.pack(fill="x", pady=4, padx=4)
+
+            img = Image.open(path)
+            img.thumbnail((65, 65))
+            ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+            thumb = ctk.CTkLabel(row_f, image=ctk_img, text="")
+            thumb.image = ctk_img
+            thumb.pack(side="left", padx=6, pady=6)
+
+            ctk.CTkLabel(row_f, text=os.path.basename(path), font=ctk.CTkFont(size=11), wraplength=120).pack(side="left", padx=4)
+
+            def remove_idx(i=idx):
+                self.selected_image_paths.pop(i)
+                self.refresh_new_wo_gallery()
+
+            ctk.CTkButton(row_f, text="✕", width=28, height=28, fg_color="#d9534f", command=remove_idx).pack(side="right", padx=6)
 
     def submit_work_order(self):
         title = self.title_entry.get().strip()
@@ -343,15 +360,11 @@ class MaintenanceApp(ctk.CTk):
                 messagebox.showwarning("Invalid Date", "Due Date must be formatted as MM/DD/YYYY (e.g., 12/31/2026).")
                 return
 
-        saved_filename = ""
-        if self.selected_image_path:
-            ext = os.path.splitext(self.selected_image_path)[1].lower()
-            saved_filename = f"{uuid.uuid4().hex}{ext}"
-            destination = os.path.join(IMAGE_DIR, saved_filename)
-            shutil.copy2(self.selected_image_path, destination)
+        saved_names = copy_images_to_storage(self.selected_image_paths)
+        saved_field = serialize_image_list(saved_names)
 
         try:
-            self.db.create_work_order(title, asset, priority, due_date, description, saved_filename)
+            self.db.create_work_order(title, asset, priority, due_date, description, saved_field)
             messagebox.showinfo("Saved", "Work order created successfully!")
             self.show_dashboard()
         except Exception as e:
