@@ -7,12 +7,12 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
 from database import IMAGE_DIR, MANUAL_DIR
+from image_helpers import parse_image_list, serialize_image_list, copy_images_to_storage
 
 class EquipmentView(ctk.CTkFrame):
     def __init__(self, parent, db):
         super().__init__(parent, fg_color="transparent")
         self.db = db
-        self.selected_image_path = None
         self.selected_manual_path = None
 
         top_bar = ctk.CTkFrame(self, fg_color="transparent")
@@ -58,7 +58,8 @@ class EquipmentView(ctk.CTkFrame):
             return
 
         for row in items:
-            eq_id, name, dept, mfg, model, serial, notes, img_file, manual_file, created_at = row
+            eq_id, name, dept, mfg, model, serial, notes, img_field, manual_file, created_at = row
+            img_list = parse_image_list(img_field)
 
             card = ctk.CTkFrame(self.equip_scroll, corner_radius=8)
             card.pack(fill="x", pady=5, padx=5)
@@ -78,10 +79,10 @@ class EquipmentView(ctk.CTkFrame):
                 specs.append(f"Model: {model}")
             if serial:
                 specs.append(f"S/N: {serial}")
-            if img_file:
-                specs.append("Photo")
+            if img_list:
+                specs.append(f"📷 {len(img_list)} Photo(s)")
             if manual_file:
-                specs.append("Manual (PDF)")
+                specs.append("📄 Manual (PDF)")
 
             sub_text = "  |  ".join(specs) if specs else "No manufacturer/model details recorded"
             ctk.CTkLabel(info_frame, text=sub_text, font=ctk.CTkFont(size=12), text_color="gray70").pack(anchor="w", pady=(2, 0))
@@ -114,13 +115,13 @@ class EquipmentView(ctk.CTkFrame):
             messagebox.showerror("Error Opening PDF", f"Could not open PDF viewer:\n{e}")
 
     def open_form_popup(self, existing_row=None):
-        self.selected_image_path = None
         self.selected_manual_path = None
         is_edit = existing_row is not None
+        photo_items = [{"type": "saved", "val": fn} for fn in parse_image_list(existing_row[7])] if is_edit else []
 
         popup = ctk.CTkToplevel(self)
         popup.title("Edit Equipment" if is_edit else "Register New Equipment")
-        popup.geometry("680x630")
+        popup.geometry("760x640")
         popup.grab_set()
 
         ctk.CTkLabel(
@@ -132,6 +133,7 @@ class EquipmentView(ctk.CTkFrame):
         body.pack(fill="both", expand=True, padx=20, pady=5)
         body.grid_columnconfigure(0, weight=2)
         body.grid_columnconfigure(1, weight=1)
+        body.grid_rowconfigure(0, weight=1)
 
         left = ctk.CTkFrame(body, fg_color="transparent")
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 15))
@@ -165,41 +167,55 @@ class EquipmentView(ctk.CTkFrame):
         serial_entry.pack(fill="x", pady=(2, 0))
 
         ctk.CTkLabel(left, text="Equipment Notes / Specs", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        notes_box = ctk.CTkTextbox(left, height=90)
+        notes_box = ctk.CTkTextbox(left, height=110)
         notes_box.pack(fill="both", expand=True, pady=(2, 10))
 
+        # Right column: Multi-Photo Gallery + PDF Manual
         right = ctk.CTkFrame(body, corner_radius=10)
         right.grid(row=0, column=1, sticky="nsew", pady=(5, 10))
 
-        ctk.CTkLabel(right, text="Machine Photo", font=ctk.CTkFont(weight="bold")).pack(pady=(12, 5))
-        preview_lbl = ctk.CTkLabel(
-            right, text="No photo", width=155, height=155,
-            fg_color=("gray85", "gray20"), corner_radius=8
-        )
-        preview_lbl.pack(padx=12, pady=5)
+        ctk.CTkLabel(right, text="Machine Photos", font=ctk.CTkFont(weight="bold")).pack(pady=(12, 4))
+        gallery = ctk.CTkScrollableFrame(right, height=180)
+        gallery.pack(fill="both", expand=True, padx=10, pady=4)
 
-        def show_preview(path):
-            if path and os.path.exists(path):
-                img = Image.open(path)
-                img.thumbnail((145, 145))
-                ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
-                preview_lbl.configure(image=ctk_img, text="")
-                preview_lbl.image = ctk_img
+        def refresh_gallery():
+            for w in gallery.winfo_children():
+                w.destroy()
+            if not photo_items:
+                ctk.CTkLabel(gallery, text="No photos", text_color="gray").pack(pady=30)
+                return
+            for idx, item in enumerate(photo_items):
+                full_p = os.path.join(IMAGE_DIR, item["val"]) if item["type"] == "saved" else item["val"]
+                row_f = ctk.CTkFrame(gallery, corner_radius=6)
+                row_f.pack(fill="x", pady=3, padx=3)
+                if os.path.exists(full_p):
+                    img = Image.open(full_p)
+                    img.thumbnail((50, 50))
+                    ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+                    lbl = ctk.CTkLabel(row_f, image=ctk_img, text="")
+                    lbl.image = ctk_img
+                    lbl.pack(side="left", padx=4, pady=4)
+                ctk.CTkLabel(row_f, text=os.path.basename(full_p), font=ctk.CTkFont(size=10), wraplength=100).pack(side="left", padx=3)
+                ctk.CTkButton(
+                    row_f, text="✕", width=24, height=24, fg_color="#d9534f",
+                    command=lambda i=idx: (photo_items.pop(i), refresh_gallery())
+                ).pack(side="right", padx=4)
 
-        def pick_eq_photo():
-            path = filedialog.askopenfilename(
-                title="Select Machine Photo",
+        def pick_eq_photos():
+            paths = filedialog.askopenfilenames(
+                title="Select Machine Photos (Hold Ctrl/Shift for multiple)",
                 filetypes=[("Image Files", "*.png *.jpg *.jpeg *.bmp *.webp")]
             )
-            if path:
-                self.selected_image_path = path
-                show_preview(path)
+            for p in paths:
+                photo_items.append({"type": "new", "val": p})
+            if paths:
+                refresh_gallery()
 
-        ctk.CTkButton(right, text="Attach / Replace Photo...", command=pick_eq_photo).pack(pady=(4, 15))
+        ctk.CTkButton(right, text="+ Add Photos...", command=pick_eq_photos).pack(pady=(4, 12))
 
-        ctk.CTkLabel(right, text="Operator Manual (PDF)", font=ctk.CTkFont(weight="bold")).pack(pady=(5, 2))
-        manual_lbl = ctk.CTkLabel(right, text="No PDF selected", font=ctk.CTkFont(size=12), text_color="gray70", wraplength=180)
-        manual_lbl.pack(pady=4)
+        ctk.CTkLabel(right, text="Operator Manual (PDF)", font=ctk.CTkFont(weight="bold")).pack(pady=(2, 2))
+        manual_lbl = ctk.CTkLabel(right, text="No PDF selected", font=ctk.CTkFont(size=11), text_color="gray70", wraplength=180)
+        manual_lbl.pack(pady=2)
 
         def pick_eq_manual():
             path = filedialog.askopenfilename(
@@ -210,22 +226,21 @@ class EquipmentView(ctk.CTkFrame):
                 self.selected_manual_path = path
                 manual_lbl.configure(text=os.path.basename(path), text_color="#5bc0de")
 
-        ctk.CTkButton(right, text="Attach / Replace PDF...", command=pick_eq_manual).pack(pady=(4, 15))
+        ctk.CTkButton(right, text="Attach / Replace PDF...", command=pick_eq_manual).pack(pady=(4, 12))
 
-        existing_img = ""
         existing_pdf = ""
         if is_edit:
-            eq_id, name, dept, mfg, model, serial, notes, existing_img, existing_pdf, _ = existing_row
+            eq_id, name, dept, mfg, model, serial, notes, _, existing_pdf, _ = existing_row
             name_entry.insert(0, name or "")
             dept_entry.insert(0, dept or "")
             mfg_entry.insert(0, mfg or "")
             model_entry.insert(0, model or "")
             serial_entry.insert(0, serial or "")
             notes_box.insert("1.0", notes or "")
-            if existing_img:
-                show_preview(os.path.join(IMAGE_DIR, existing_img))
             if existing_pdf:
                 manual_lbl.configure(text="PDF Attached (Keep or Replace)", text_color="#5bc0de")
+
+        refresh_gallery()
 
         def save_equipment():
             name = name_entry.get().strip()
@@ -233,11 +248,17 @@ class EquipmentView(ctk.CTkFrame):
                 messagebox.showwarning("Missing Info", "Asset Name / ID is required.", parent=popup)
                 return
 
-            final_img = existing_img
-            if self.selected_image_path:
-                ext = os.path.splitext(self.selected_image_path)[1].lower()
-                final_img = f"{uuid.uuid4().hex}{ext}"
-                shutil.copy2(self.selected_image_path, os.path.join(IMAGE_DIR, final_img))
+            final_names = []
+            new_paths = [it["val"] for it in photo_items if it["type"] == "new"]
+            copied_new = copy_images_to_storage(new_paths)
+            new_iter = iter(copied_new)
+            for it in photo_items:
+                if it["type"] == "saved":
+                    final_names.append(it["val"])
+                else:
+                    fn = next(new_iter, None)
+                    if fn:
+                        final_names.append(fn)
 
             final_pdf = existing_pdf
             if self.selected_manual_path:
@@ -249,13 +270,13 @@ class EquipmentView(ctk.CTkFrame):
                     self.db.update_equipment(
                         existing_row[0], name, dept_entry.get().strip(), mfg_entry.get().strip(),
                         model_entry.get().strip(), serial_entry.get().strip(),
-                        notes_box.get("1.0", "end").strip(), final_img, final_pdf
+                        notes_box.get("1.0", "end").strip(), serialize_image_list(final_names), final_pdf
                     )
                 else:
                     self.db.add_equipment(
                         name, dept_entry.get().strip(), mfg_entry.get().strip(),
                         model_entry.get().strip(), serial_entry.get().strip(),
-                        notes_box.get("1.0", "end").strip(), final_img, final_pdf
+                        notes_box.get("1.0", "end").strip(), serialize_image_list(final_names), final_pdf
                     )
                 popup.destroy()
                 self.refresh_list()
@@ -286,11 +307,11 @@ class EquipmentView(ctk.CTkFrame):
             ).pack(side="right")
 
     def open_detail_popup(self, row):
-        eq_id, name, dept, mfg, model, serial, notes, img_file, manual_file, created_at = row
+        eq_id, name, dept, mfg, model, serial, notes, img_field, manual_file, created_at = row
 
         popup = ctk.CTkToplevel(self)
         popup.title(f"Equipment Details: {name}")
-        popup.geometry("600x600")
+        popup.geometry("620x640")
         popup.grab_set()
 
         scroll = ctk.CTkScrollableFrame(popup)
@@ -324,13 +345,41 @@ class EquipmentView(ctk.CTkFrame):
         notes_display.configure(state="disabled")
         notes_display.pack(fill="x", pady=(0, 15))
 
-        if img_file:
-            img_path = os.path.join(IMAGE_DIR, img_file)
-            if os.path.exists(img_path):
-                ctk.CTkLabel(scroll, text="Equipment Photo:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 5))
-                pil_img = Image.open(img_path)
-                pil_img.thumbnail((500, 380))
-                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=pil_img.size)
-                img_lbl = ctk.CTkLabel(scroll, image=ctk_img, text="")
-                img_lbl.image = ctk_img
-                img_lbl.pack(pady=5)
+        # Machine Repair & Maintenance History Log
+        ctk.CTkLabel(scroll, text="Maintenance & Repair History:", font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", pady=(10, 4))
+        hist_box = ctk.CTkFrame(scroll, corner_radius=8, fg_color=("gray90", "gray18"))
+        hist_box.pack(fill="x", pady=(0, 15), ipadx=8, ipady=6)
+
+        past_wos = self.db.get_equipment_history(name)
+        if not past_wos:
+            ctk.CTkLabel(hist_box, text="No past work orders recorded for this machine.", text_color="gray").pack(pady=12)
+        else:
+            for w_id, w_title, w_prio, w_stat, w_due, w_comp, w_dt, _ in past_wos:
+                w_parts = self.db.get_wo_parts(w_id)
+                p_cost = sum(float(p[3]) * float(p[4]) for p in w_parts)
+                w_labor = self.db.get_wo_labor(w_id)
+                l_hrs = sum(float(l[2]) for l in w_labor)
+
+                row_f = ctk.CTkFrame(hist_box, fg_color=("gray84", "gray24"), corner_radius=6)
+                row_f.pack(fill="x", padx=8, pady=4)
+
+                dt_val = float(w_dt) if w_dt else 0.0
+                date_lbl = f"Completed: {w_comp[:10]}" if w_comp else f"Due: {w_due or 'N/A'}"
+                line1 = f"#{w_id} • {w_title}  [{w_stat}]"
+                line2 = f"{date_lbl}  |  Downtime: {dt_val:g}h  |  Tech Hrs: {l_hrs:g}h  |  Parts: ${p_cost:,.2f}"
+
+                ctk.CTkLabel(row_f, text=line1, font=ctk.CTkFont(size=13, weight="bold")).pack(anchor="w", padx=10, pady=(4, 0))
+                ctk.CTkLabel(row_f, text=line2, font=ctk.CTkFont(size=11), text_color="#5bc0de").pack(anchor="w", padx=10, pady=(0, 4))
+
+        images = parse_image_list(img_field)
+        if images:
+            ctk.CTkLabel(scroll, text=f"Equipment Photos ({len(images)}):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 5))
+            for fn in images:
+                img_path = os.path.join(IMAGE_DIR, fn)
+                if os.path.exists(img_path):
+                    pil_img = Image.open(img_path)
+                    pil_img.thumbnail((500, 380))
+                    ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=pil_img.size)
+                    img_lbl = ctk.CTkLabel(scroll, image=ctk_img, text="")
+                    img_lbl.image = ctk_img
+                    img_lbl.pack(pady=6)

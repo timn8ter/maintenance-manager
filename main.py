@@ -86,10 +86,20 @@ class MaintenanceApp(ctk.CTk):
         self.main_frame = ctk.CTkFrame(self, corner_radius=10)
         self.main_frame.grid(row=0, column=1, sticky="nsew", padx=20, pady=20)
 
+        self.recent_auto_pms = self.db.auto_generate_due_pms(lead_days=3)
         self.show_dashboard()
-        self.auto_refresh_loop()
+        if self.recent_auto_pms:
+            messagebox.showinfo(
+                "Scheduled PMs Generated",
+                "The following Preventative Maintenance work orders were automatically created:\n\n• " +
+                "\n• ".join(self.recent_auto_pms)
+            )
+        self.after(600000, self.auto_refresh_loop)
 
     def auto_refresh_loop(self):
+        newly_created = self.db.auto_generate_due_pms(lead_days=3)
+        if newly_created:
+            self.recent_auto_pms = newly_created
         if self.current_page == "dashboard":
             self.show_dashboard()
         self.after(600000, self.auto_refresh_loop)
@@ -118,6 +128,16 @@ class MaintenanceApp(ctk.CTk):
             top_hdr, text="↻ Refresh", width=95, height=32,
             fg_color=("gray75", "gray28"), command=self.show_dashboard
         ).pack(side="right")
+
+        if getattr(self, "recent_auto_pms", None):
+            alert_bar = ctk.CTkFrame(self.main_frame, corner_radius=8, fg_color="#1f6aa5")
+            alert_bar.pack(fill="x", padx=25, pady=(0, 8))
+            msg = f"🔔 Auto-Generated {len(self.recent_auto_pms)} Scheduled PM Work Order(s): " + ", ".join(self.recent_auto_pms)
+            ctk.CTkLabel(alert_bar, text=msg, font=ctk.CTkFont(size=12, weight="bold"), text_color="white", wraplength=760).pack(side="left", padx=12, pady=8)
+            ctk.CTkButton(
+                alert_bar, text="Dismiss", width=70, height=26, fg_color="#144870",
+                command=lambda: (setattr(self, "recent_auto_pms", []), self.show_dashboard())
+            ).pack(side="right", padx=10, pady=6)
 
         stats = self.db.get_dashboard_stats()
 

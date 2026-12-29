@@ -1,3 +1,4 @@
+import csv
 import os
 from datetime import datetime
 from tkinter import filedialog, messagebox
@@ -31,6 +32,12 @@ class HistoryView(ctk.CTkFrame):
         )
         self.search_entry.pack(side="left", padx=(0, 10))
         self.search_entry.bind("<KeyRelease>", lambda _: self.refresh_list())
+
+        ctk.CTkButton(
+            filter_bar, text="Export CSV (Excel)", width=140,
+            fg_color="#1f6aa5", font=ctk.CTkFont(weight="bold"),
+            command=self.export_csv
+        ).pack(side="right")
 
         self.wo_scroll = ctk.CTkScrollableFrame(self)
         self.wo_scroll.pack(fill="both", expand=True, padx=25, pady=(5, 20))
@@ -112,6 +119,37 @@ class HistoryView(ctk.CTkFrame):
                     fg_color="#2e8b57", hover_color="#246b43",
                     command=lambda wid=wo_id: self.mark_complete(wid)
                 ).pack(side="left", padx=4)
+
+    def export_csv(self):
+        orders = self.db.get_work_orders(status_filter=self.status_filter.get() if self.status_filter.get() != "Overdue" else "Open", search_query=self.search_entry.get().strip())
+        if self.status_filter.get() == "Overdue":
+            today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            orders = [r for r in orders if (dt := self.db.parse_date(r[5])) and dt < today]
+
+        if not orders:
+            messagebox.showinfo("No Data", "There are no work orders in the current filter to export.")
+            return
+
+        save_path = filedialog.asksaveasfilename(
+            title="Save Work Orders Report",
+            defaultextension=".csv",
+            initialfile=f"WorkOrders_Report_{datetime.now().strftime('%Y%m%d')}.csv",
+            filetypes=[("CSV Spreadsheet (Excel)", "*.csv")]
+        )
+        if not save_path:
+            return
+
+        with open(save_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["WO #", "Title", "Machine / Asset", "Priority", "Status", "Due Date", "Downtime (Hrs)", "Tech Hours", "Parts Cost ($)", "Created At", "Completed At", "Notes"])
+            for row in orders:
+                wo_id, title, asset, priority, wo_status, due_date, desc, _, created_at, completed_at = row
+                dt_hrs = self.db.get_wo_downtime(wo_id)
+                t_hrs = sum(float(l[2]) for l in self.db.get_wo_labor(wo_id))
+                p_cost = sum(float(p[3]) * float(p[4]) for p in self.db.get_wo_parts(wo_id))
+                writer.writerow([wo_id, title, asset, priority, wo_status, due_date, f"{dt_hrs:.2f}", f"{t_hrs:.2f}", f"{p_cost:.2f}", created_at, completed_at or "", desc or ""])
+
+        messagebox.showinfo("Exported", f"Report saved to:\n{save_path}")
 
     def mark_complete(self, wo_id):
         if messagebox.askyesno("Confirm Completion", f"Mark Work Order #{wo_id} as Completed?"):

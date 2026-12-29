@@ -1,3 +1,6 @@
+import csv
+from datetime import datetime
+from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 class MetricsView(ctk.CTkFrame):
@@ -20,6 +23,12 @@ class MetricsView(ctk.CTkFrame):
         self.machine_filter.pack(side="right")
 
         ctk.CTkLabel(top_bar, text="Filter Machine:", font=ctk.CTkFont(weight="bold")).pack(side="right", padx=10)
+
+        ctk.CTkButton(
+            top_bar, text="Export KPI CSV", width=125,
+            fg_color="#1f6aa5", font=ctk.CTkFont(weight="bold"),
+            command=self.export_kpi_csv
+        ).pack(side="right", padx=(10, 0))
 
         self.cards_container = ctk.CTkFrame(self, fg_color="transparent")
         self.cards_container.pack(fill="x", padx=20, pady=10)
@@ -94,6 +103,43 @@ class MetricsView(ctk.CTkFrame):
                 f"Parts Cost: ${m_parts_cost:,.2f}"
             )
             ctk.CTkLabel(row_card, text=stats_str, font=ctk.CTkFont(size=12), text_color="#5bc0de").pack(side="right", padx=15, pady=12)
+
+    def export_kpi_csv(self):
+        all_machines = [eq[1] for eq in self.db.get_all_equipment()]
+        if not all_machines:
+            messagebox.showinfo("No Equipment", "Register machines first to export KPI reports.")
+            return
+
+        save_path = filedialog.asksaveasfilename(
+            title="Save Reliability & Downtime KPI Report",
+            defaultextension=".csv",
+            initialfile=f"Maintenance_KPIs_{datetime.now().strftime('%Y%m%d')}.csv",
+            filetypes=[("CSV Spreadsheet (Excel)", "*.csv")]
+        )
+        if not save_path:
+            return
+
+        with open(save_path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["Machine / Asset", "MTTR (Hrs)", "Completed Repairs", "Total Downtime (Hrs)", "PM Downtime (Hrs)", "Breakdown Downtime (Hrs)", "Technician Hours", "Total Parts Cost ($)"])
+            for m_name in all_machines:
+                m_kpi = self.db.get_downtime_kpis(asset_filter=m_name)
+                wos = self.db.get_work_orders(status_filter="All", search_query=m_name)
+                m_parts_cost = 0.0
+                m_tech_hrs = 0.0
+                for w in wos:
+                    if w[2] == m_name:
+                        for p in self.db.get_wo_parts(w[0]):
+                            m_parts_cost += float(p[3]) * float(p[4])
+                        for l in self.db.get_wo_labor(w[0]):
+                            m_tech_hrs += float(l[2])
+                writer.writerow([
+                    m_name, f"{m_kpi['mttr']:.2f}", m_kpi['repair_count'],
+                    f"{m_kpi['total_downtime']:.2f}", f"{m_kpi['pm_downtime']:.2f}",
+                    f"{m_kpi['repair_downtime']:.2f}", f"{m_tech_hrs:.2f}", f"{m_parts_cost:.2f}"
+                ])
+
+        messagebox.showinfo("Exported", f"KPI Report saved to:\n{save_path}")
 
     def _make_kpi_card(self, col, title, big_val, sub_text, color):
         card = ctk.CTkFrame(self.cards_container, corner_radius=12, border_width=2, border_color=color)

@@ -508,3 +508,29 @@ class Database:
             "mttr": round(mttr, 2),
             "repair_count": len(repair_downtimes)
         }
+
+    # ---------------- AUTO-PM GENERATION & MACHINE HISTORY ---------------- #
+
+    def auto_generate_due_pms(self, lead_days=3):
+        """Automatically generates active work orders for any PM due within lead_days (or overdue)."""
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        schedules = self.get_all_pm_templates()
+        generated_titles = []
+
+        for pm in schedules:
+            pm_id, title, asset_name, freq_days, priority, next_due, steps_text = pm
+            due_dt = self.parse_date(next_due)
+            if due_dt and (due_dt - today).days <= lead_days:
+                self.generate_wo_from_pm(pm_id)
+                generated_titles.append(f"{title} ({asset_name})")
+
+        return generated_titles
+
+    def get_equipment_history(self, asset_name):
+        """Returns all work orders for a specific machine ordered newest first."""
+        self.ensure_downtime_column()
+        return self._execute(
+            """SELECT id, title, priority, status, due_date, completed_at, downtime_hours, description
+               FROM work_orders WHERE asset = %s ORDER BY id DESC""",
+            (asset_name,), fetch=True
+        )
