@@ -1,12 +1,11 @@
 import os
-import shutil
-import uuid
 from datetime import datetime
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
 from database import IMAGE_DIR
 from pdf_export import export_work_order_pdf
+from image_helpers import parse_image_list, serialize_image_list, copy_images_to_storage
 
 class HistoryView(ctk.CTkFrame):
     def __init__(self, parent, db, initial_filter="All"):
@@ -45,18 +44,12 @@ class HistoryView(ctk.CTkFrame):
         selected_tab = self.status_filter.get()
         search = self.search_entry.get().strip()
 
-        # Overdue orders are a subset of Open orders
         db_status = "Open" if selected_tab == "Overdue" else selected_tab
         orders = self.db.get_work_orders(status_filter=db_status, search_query=search)
 
         if selected_tab == "Overdue":
             today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-            overdue_only = []
-            for row in orders:
-                dt = self.db.parse_date(row[5])
-                if dt and dt < today:
-                    overdue_only.append(row)
-            orders = overdue_only
+            orders = [r for r in orders if (dt := self.db.parse_date(r[5])) and dt < today]
 
         if not orders:
             ctk.CTkLabel(
@@ -72,8 +65,10 @@ class HistoryView(ctk.CTkFrame):
         }
 
         for row in orders:
-            wo_id, title, asset, priority, wo_status, due_date, desc, img_file, created_at, completed_at = row
+            wo_id, title, asset, priority, wo_status, due_date, desc, img_field, created_at, completed_at = row
             steps = self.db.get_wo_steps(wo_id)
+            img_list = parse_image_list(img_field)
+            dt_hrs = self.db.get_wo_downtime(wo_id)
 
             card = ctk.CTkFrame(self.wo_scroll, corner_radius=8)
             card.pack(fill="x", pady=5, padx=5)
@@ -85,13 +80,14 @@ class HistoryView(ctk.CTkFrame):
             ctk.CTkLabel(info_frame, text=top_line, font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w")
 
             due_text = f"Due: {due_date}" if due_date else "No due date"
-            photo_badge = "  |  Photo" if img_file else ""
+            dt_badge = f"  |  Downtime: {dt_hrs:g}h" if dt_hrs > 0 else ""
+            photo_badge = f"  |  📷 {len(img_list)}" if img_list else ""
             step_badge = ""
             if steps:
                 done_cnt = sum(1 for s in steps if s[3] == 1)
                 step_badge = f"  |  Checklist: {done_cnt}/{len(steps)}"
 
-            sub_line = f"Status: {wo_status}  |  Priority: {priority}  |  {due_text}{step_badge}{photo_badge}"
+            sub_line = f"Status: {wo_status}  |  Priority: {priority}  |  {due_text}{dt_badge}{step_badge}{photo_badge}"
             ctk.CTkLabel(
                 info_frame, text=sub_line, font=ctk.CTkFont(size=12),
                 text_color=priority_colors.get(priority, "gray")
@@ -106,7 +102,7 @@ class HistoryView(ctk.CTkFrame):
             ).pack(side="left", padx=4)
 
             ctk.CTkButton(
-                btn_frame, text="View Details", width=100,
+                btn_frame, text="View / Log Costs", width=125,
                 command=lambda r=row: self.open_detail_popup(r)
             ).pack(side="left", padx=4)
 
@@ -123,8 +119,8 @@ class HistoryView(ctk.CTkFrame):
             self.refresh_list()
 
     def open_edit_popup(self, row):
-        wo_id, title, asset, priority, wo_status, due_date, desc, existing_img, created_at, completed_at = row
-        new_img_path = {"path": None}
+        wo_id, title, asset, priority, wo_status, due_date, desc, img_field, created_at, completed_at = row
+        photo_items = [{"type": "saved", "val": fn} for fn in parse_image_list(img_field)]
 
         formatted_due = due_date or ""
         if formatted_due and "-" in formatted_due:
@@ -135,7 +131,7 @@ class HistoryView(ctk.CTkFrame):
 
         popup = ctk.CTkToplevel(self)
         popup.title(f"Edit Work Order #{wo_id}")
-        popup.geometry("920x680")
+        popup.geometry("940x680")
         popup.minsize(820, 600)
         popup.grab_set()
 
@@ -203,31 +199,43 @@ class HistoryView(ctk.CTkFrame):
         right = ctk.CTkFrame(body, corner_radius=10)
         right.grid(row=0, column=1, sticky="nsew", pady=(0, 5))
 
-        ctk.CTkLabel(right, text="Work Order Photo", font=ctk.CTkFont(size=16, weight="bold")).pack(pady=(20, 10))
-        preview_lbl = ctk.CTkLabel(
-            right, text="No picture attached", width=280, height=280,
-            fg_color=("gray85", "gray20"), corner_radius=8
-        )
-        preview_lbl.pack(padx=20, pady=10, expand=True)
+        ctk.CTkLabel(right, text="Work Order Photos", font=ctk.CTkFont(size=16, weight="bold")).pack(pady=(15, 6))
+        gallery = ctk.CTkScrollableFrame(right)
+        gallery.pack(fill="both", expand=True, padx=12, pady=6)
 
-        def show_preview(path):
-            if path and os.path.exists(path):
-                img = Image.open(path)
-                img.thumbnail((270, 270))
-                ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
-                preview_lbl.configure(image=ctk_img, text="")
-                preview_lbl.image = ctk_img
+        def refresh_gallery():
+            for w in gallery.winfo_children():
+                w.destroy()
+            if not photo_items:
+                ctk.CTkLabel(gallery, text="No pictures attached", text_color="gray").pack(pady=40)
+                return
+            for idx, item in enumerate(photo_items):
+                full_p = os.path.join(IMAGE_DIR, item["val"]) if item["type"] == "saved" else item["val"]
+                row_f = ctk.CTkFrame(gallery, corner_radius=6)
+                row_f.pack(fill="x", pady=4, padx=4)
+                if os.path.exists(full_p):
+                    img = Image.open(full_p)
+                    img.thumbnail((65, 65))
+                    ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+                    lbl = ctk.CTkLabel(row_f, image=ctk_img, text="")
+                    lbl.image = ctk_img
+                    lbl.pack(side="left", padx=6, pady=6)
+                ctk.CTkLabel(row_f, text=os.path.basename(full_p), font=ctk.CTkFont(size=11), wraplength=130).pack(side="left", padx=4)
+                ctk.CTkButton(
+                    row_f, text="✕", width=28, height=28, fg_color="#d9534f",
+                    command=lambda i=idx: (photo_items.pop(i), refresh_gallery())
+                ).pack(side="right", padx=6)
 
-        if existing_img:
-            show_preview(os.path.join(IMAGE_DIR, existing_img))
+        refresh_gallery()
 
-        def pick_new_photo():
-            path = filedialog.askopenfilename(filetypes=[("Image Files", "*.png *.jpg *.jpeg *.bmp *.webp")])
-            if path:
-                new_img_path["path"] = path
-                show_preview(path)
+        def pick_more_photos():
+            paths = filedialog.askopenfilenames(filetypes=[("Image Files", "*.png *.jpg *.jpeg *.bmp *.webp")])
+            for p in paths:
+                photo_items.append({"type": "new", "val": p})
+            if paths:
+                refresh_gallery()
 
-        ctk.CTkButton(right, text="Attach / Replace Photo...", height=36, command=pick_new_photo).pack(pady=(10, 20))
+        ctk.CTkButton(right, text="+ Add Pictures...", height=36, command=pick_more_photos).pack(pady=(6, 15))
 
         def save_changes():
             new_title = title_entry.get().strip()
@@ -243,18 +251,24 @@ class HistoryView(ctk.CTkFrame):
                     messagebox.showwarning("Invalid Date", "Due Date must be formatted as MM/DD/YYYY (e.g., 12/31/2026).", parent=popup)
                     return
 
-            final_img = existing_img
-            if new_img_path["path"]:
-                ext = os.path.splitext(new_img_path["path"])[1].lower()
-                final_img = f"{uuid.uuid4().hex}{ext}"
-                shutil.copy2(new_img_path["path"], os.path.join(IMAGE_DIR, final_img))
+            final_names = []
+            new_paths = [it["val"] for it in photo_items if it["type"] == "new"]
+            copied_new = copy_images_to_storage(new_paths)
+            new_iter = iter(copied_new)
+            for it in photo_items:
+                if it["type"] == "saved":
+                    final_names.append(it["val"])
+                else:
+                    fn = next(new_iter, None)
+                    if fn:
+                        final_names.append(fn)
 
             raw_steps = [s.strip() for s in steps_box.get("1.0", "end").splitlines() if s.strip()]
             steps_to_save = raw_steps if (raw_steps or existing_steps) else None
 
             self.db.update_work_order(
                 wo_id, new_title, new_asset, prio_menu.get(), status_menu.get(),
-                new_due, desc_box.get("1.0", "end").strip(), final_img, steps_to_save
+                new_due, desc_box.get("1.0", "end").strip(), serialize_image_list(final_names), steps_to_save
             )
             popup.destroy()
             self.refresh_list()
@@ -282,11 +296,11 @@ class HistoryView(ctk.CTkFrame):
         ).pack(side="right")
 
     def open_detail_popup(self, row):
-        wo_id, title, asset, priority, wo_status, due_date, desc, img_file, created_at, completed_at = row
+        wo_id, title, asset, priority, wo_status, due_date, desc, img_field, created_at, completed_at = row
 
         popup = ctk.CTkToplevel(self)
-        popup.title(f"Work Order #{wo_id} Details")
-        popup.geometry("680x660")
+        popup.title(f"Work Order #{wo_id} Details & Costs")
+        popup.geometry("820x720")
         popup.grab_set()
 
         def on_close():
@@ -304,8 +318,13 @@ class HistoryView(ctk.CTkFrame):
         ctk.CTkLabel(hdr_row, text=f"#{wo_id}: {title}", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left")
 
         def print_this_wo():
-            latest_steps = self.db.get_wo_steps(wo_id)
-            export_work_order_pdf(row, latest_steps)
+            export_work_order_pdf(
+                row,
+                self.db.get_wo_steps(wo_id),
+                self.db.get_wo_parts(wo_id),
+                self.db.get_wo_labor(wo_id),
+                self.db.get_wo_downtime(wo_id)
+            )
 
         ctk.CTkButton(
             hdr_row, text="Print / Export PDF", width=140,
@@ -313,53 +332,196 @@ class HistoryView(ctk.CTkFrame):
             command=print_this_wo
         ).pack(side="right")
 
-        ctk.CTkLabel(scroll, text=f"Machine / Asset: {asset}", font=ctk.CTkFont(size=15)).pack(anchor="w", pady=(0, 10))
+        ctk.CTkLabel(scroll, text=f"Machine / Asset: {asset}", font=ctk.CTkFont(size=15)).pack(anchor="w", pady=(0, 8))
 
-        meta_text = (
-            f"Status: {wo_status}   |   Priority: {priority}\n"
-            f"Due Date: {due_date or 'N/A'}\n"
-            f"Created: {created_at}\n"
-            f"Completed: {completed_at or 'Not yet completed'}"
-        )
-        ctk.CTkLabel(
-            scroll, text=meta_text, justify="left",
-            fg_color=("gray88", "gray20"), corner_radius=8, padx=12, pady=10
-        ).pack(fill="x", pady=8)
+        # Machine Downtime Bar
+        dt_bar = ctk.CTkFrame(scroll, corner_radius=8, fg_color=("gray88", "gray20"))
+        dt_bar.pack(fill="x", pady=6, ipadx=10, ipady=6)
 
+        ctk.CTkLabel(dt_bar, text="Machine Downtime (Hours):", font=ctk.CTkFont(weight="bold")).pack(side="left", padx=12)
+        dt_entry = ctk.CTkEntry(dt_bar, width=90)
+        dt_entry.insert(0, f"{self.db.get_wo_downtime(wo_id):g}")
+        dt_entry.pack(side="left", padx=6)
+
+        def save_dt():
+            try:
+                val = float(dt_entry.get().strip())
+                if val < 0:
+                    raise ValueError
+                self.db.update_wo_downtime(wo_id, val)
+                messagebox.showinfo("Saved", f"Downtime updated to {val:g} hours.", parent=popup)
+            except ValueError:
+                messagebox.showwarning("Invalid Hours", "Enter a valid number of downtime hours (e.g., 1.5).", parent=popup)
+
+        ctk.CTkButton(dt_bar, text="Save Downtime", width=115, fg_color="#2e8b57", command=save_dt).pack(side="left", padx=8)
+
+        # Checklist (if PM)
         steps = self.db.get_wo_steps(wo_id)
         if steps:
-            ctk.CTkLabel(
-                scroll, text="Preventative Maintenance Checklist:", font=ctk.CTkFont(size=15, weight="bold")
-            ).pack(anchor="w", pady=(10, 5))
-
+            ctk.CTkLabel(scroll, text="Preventative Maintenance Checklist:", font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", pady=(10, 4))
             checklist_box = ctk.CTkFrame(scroll, corner_radius=8, fg_color=("gray90", "gray18"))
-            checklist_box.pack(fill="x", pady=(0, 15), ipadx=10, ipady=8)
+            checklist_box.pack(fill="x", pady=(0, 10), ipadx=10, ipady=6)
 
             for step_id, step_order, step_text, is_done in steps:
                 var = ctk.IntVar(value=is_done)
                 cb = ctk.CTkCheckBox(
-                    checklist_box,
-                    text=f"{step_order}. {step_text}",
-                    variable=var,
+                    checklist_box, text=f"{step_order}. {step_text}", variable=var,
                     command=lambda sid=step_id, v=var: self.db.toggle_wo_step(sid, v.get())
                 )
                 if wo_status == "Completed":
                     cb.configure(state="disabled")
-                cb.pack(anchor="w", padx=12, pady=4)
+                cb.pack(anchor="w", padx=12, pady=3)
 
-        ctk.CTkLabel(scroll, text="Description / Notes:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 2))
-        desc_display = ctk.CTkTextbox(scroll, height=90)
+        # Parts & Material Costs Section
+        ctk.CTkLabel(scroll, text="Parts Used & Material Costs:", font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", pady=(10, 4))
+        parts_frame = ctk.CTkFrame(scroll, corner_radius=8, fg_color=("gray90", "gray18"))
+        parts_frame.pack(fill="x", pady=(0, 10), ipadx=10, ipady=8)
+
+        catalog = self.db.get_catalog_parts()
+        part_map = {f"{p[1]} ({p[2]}) - ${p[3]:,.2f}" if p[2] else f"{p[1]} - ${p[3]:,.2f}": p for p in catalog}
+        part_choices = list(part_map.keys()) if part_map else ["Custom / Unlisted Part"]
+
+        add_p_row = ctk.CTkFrame(parts_frame, fg_color="transparent")
+        add_p_row.pack(fill="x", padx=10, pady=4)
+
+        part_combo = ctk.CTkComboBox(add_p_row, values=part_choices, width=290)
+        part_combo.set(part_choices[0])
+        part_combo.pack(side="left", padx=(0, 6))
+
+        ctk.CTkLabel(add_p_row, text="Qty:").pack(side="left", padx=2)
+        qty_entry = ctk.CTkEntry(add_p_row, width=55)
+        qty_entry.insert(0, "1")
+        qty_entry.pack(side="left", padx=(0, 6))
+
+        ctk.CTkLabel(add_p_row, text="Unit $:").pack(side="left", padx=2)
+        cost_override = ctk.CTkEntry(add_p_row, width=75, placeholder_text="Auto")
+        cost_override.pack(side="left", padx=(0, 6))
+
+        parts_list_box = ctk.CTkFrame(parts_frame, fg_color="transparent")
+        parts_list_box.pack(fill="x", padx=10, pady=4)
+
+        def refresh_parts_ui():
+            for w in parts_list_box.winfo_children():
+                w.destroy()
+            logged_parts = self.db.get_wo_parts(wo_id)
+            total_c = 0.0
+            for pid, p_name, p_sku, qty, u_cost in logged_parts:
+                line_t = float(qty) * float(u_cost)
+                total_c += line_t
+                r_f = ctk.CTkFrame(parts_list_box, fg_color="transparent")
+                r_f.pack(fill="x", pady=2)
+                lbl_txt = f"• {qty:g}x {p_name} (${u_cost:,.2f} ea) = ${line_t:,.2f}"
+                ctk.CTkLabel(r_f, text=lbl_txt, font=ctk.CTkFont(size=12)).pack(side="left")
+                ctk.CTkButton(
+                    r_f, text="✕", width=24, height=22, fg_color="#d9534f",
+                    command=lambda rid=pid: (self.db.delete_wo_part(rid), refresh_parts_ui())
+                ).pack(side="right")
+            ctk.CTkLabel(
+                parts_list_box, text=f"Total Material Cost: ${total_c:,.2f}",
+                font=ctk.CTkFont(weight="bold"), text_color="#5bc0de"
+            ).pack(anchor="e", pady=(4, 0))
+
+        def handle_add_part():
+            sel = part_combo.get().strip()
+            try:
+                q_val = float(qty_entry.get().strip())
+                if q_val <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showwarning("Invalid Qty", "Quantity must be greater than 0.", parent=popup)
+                return
+
+            if sel in part_map:
+                _, p_name, p_sku, default_cost, _, _ = part_map[sel]
+            else:
+                p_name, p_sku, default_cost = sel, "", 0.0
+
+            c_str = cost_override.get().strip().replace("$", "")
+            try:
+                u_val = float(c_str) if c_str else float(default_cost)
+            except ValueError:
+                messagebox.showwarning("Invalid Cost", "Unit cost must be a valid number.", parent=popup)
+                return
+
+            self.db.add_wo_part(wo_id, p_name, p_sku, q_val, u_val)
+            cost_override.delete(0, "end")
+            refresh_parts_ui()
+
+        ctk.CTkButton(add_p_row, text="+ Add Part", width=90, fg_color="#2e8b57", command=handle_add_part).pack(side="left")
+        refresh_parts_ui()
+
+        # Technician Labor Hours Section
+        ctk.CTkLabel(scroll, text="Technician Labor Hours:", font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", pady=(10, 4))
+        labor_frame = ctk.CTkFrame(scroll, corner_radius=8, fg_color=("gray90", "gray18"))
+        labor_frame.pack(fill="x", pady=(0, 10), ipadx=10, ipady=8)
+
+        add_l_row = ctk.CTkFrame(labor_frame, fg_color="transparent")
+        add_l_row.pack(fill="x", padx=10, pady=4)
+
+        tech_entry = ctk.CTkEntry(add_l_row, placeholder_text="Technician Name", width=240)
+        tech_entry.pack(side="left", padx=(0, 8))
+
+        ctk.CTkLabel(add_l_row, text="Hours:").pack(side="left", padx=2)
+        hrs_entry = ctk.CTkEntry(add_l_row, width=70, placeholder_text="1.5")
+        hrs_entry.pack(side="left", padx=(0, 8))
+
+        labor_list_box = ctk.CTkFrame(labor_frame, fg_color="transparent")
+        labor_list_box.pack(fill="x", padx=10, pady=4)
+
+        def refresh_labor_ui():
+            for w in labor_list_box.winfo_children():
+                w.destroy()
+            entries = self.db.get_wo_labor(wo_id)
+            tot_h = 0.0
+            for lid, t_name, hrs, dt_logged in entries:
+                tot_h += float(hrs)
+                r_f = ctk.CTkFrame(labor_list_box, fg_color="transparent")
+                r_f.pack(fill="x", pady=2)
+                ctk.CTkLabel(r_f, text=f"• {t_name} — {hrs:g} hrs ({dt_logged})", font=ctk.CTkFont(size=12)).pack(side="left")
+                ctk.CTkButton(
+                    r_f, text="✕", width=24, height=22, fg_color="#d9534f",
+                    command=lambda row_id=lid: (self.db.delete_wo_labor(row_id), refresh_labor_ui())
+                ).pack(side="right")
+            ctk.CTkLabel(
+                labor_list_box, text=f"Total Technician Hours: {tot_h:g} hrs",
+                font=ctk.CTkFont(weight="bold"), text_color="#5bc0de"
+            ).pack(anchor="e", pady=(4, 0))
+
+        def handle_add_labor():
+            t_name = tech_entry.get().strip()
+            if not t_name:
+                messagebox.showwarning("Missing Name", "Enter the technician's name.", parent=popup)
+                return
+            try:
+                h_val = float(hrs_entry.get().strip())
+                if h_val <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showwarning("Invalid Hours", "Enter valid hours worked (e.g., 1.5).", parent=popup)
+                return
+            self.db.add_wo_labor(wo_id, t_name, h_val)
+            hrs_entry.delete(0, "end")
+            refresh_labor_ui()
+
+        ctk.CTkButton(add_l_row, text="+ Log Hours", width=95, fg_color="#2e8b57", command=handle_add_labor).pack(side="left")
+        refresh_labor_ui()
+
+        # Notes & Photos
+        ctk.CTkLabel(scroll, text="Description / Notes:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(8, 2))
+        desc_display = ctk.CTkTextbox(scroll, height=75)
         desc_display.insert("1.0", desc or "No description provided.")
         desc_display.configure(state="disabled")
-        desc_display.pack(fill="x", pady=(0, 15))
+        desc_display.pack(fill="x", pady=(0, 12))
 
-        if img_file:
-            img_path = os.path.join(IMAGE_DIR, img_file)
-            if os.path.exists(img_path):
-                ctk.CTkLabel(scroll, text="Attached Equipment Photo:", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 5))
-                pil_img = Image.open(img_path)
-                pil_img.thumbnail((520, 400))
-                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=pil_img.size)
-                img_lbl = ctk.CTkLabel(scroll, image=ctk_img, text="")
-                img_lbl.image = ctk_img
-                img_lbl.pack(pady=5)
+        images = parse_image_list(img_field)
+        if images:
+            ctk.CTkLabel(scroll, text=f"Attached Equipment Photos ({len(images)}):", font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(5, 5))
+            for fn in images:
+                img_path = os.path.join(IMAGE_DIR, fn)
+                if os.path.exists(img_path):
+                    pil_img = Image.open(img_path)
+                    pil_img.thumbnail((520, 400))
+                    ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=pil_img.size)
+                    img_lbl = ctk.CTkLabel(scroll, image=ctk_img, text="")
+                    img_lbl.image = ctk_img
+                    img_lbl.pack(pady=6)

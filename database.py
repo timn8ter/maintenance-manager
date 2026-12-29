@@ -347,3 +347,164 @@ class Database:
                 upcoming_pms.append(pm)
 
         return sorted_wos, upcoming_pms
+
+    # ---------------- INVENTORY, PARTS COST & LABOR HOURS ---------------- #
+
+    def ensure_cost_and_labor_tables(self):
+        id_col = "id SERIAL PRIMARY KEY" if self.mode == "network" else "id INTEGER PRIMARY KEY AUTOINCREMENT"
+        self._execute(f"""
+            CREATE TABLE IF NOT EXISTS inventory_parts (
+                {id_col},
+                part_name TEXT NOT NULL,
+                part_number TEXT,
+                unit_cost REAL DEFAULT 0.0,
+                notes TEXT,
+                created_at TEXT
+            )
+        """)
+        self._execute(f"""
+            CREATE TABLE IF NOT EXISTS work_order_parts (
+                {id_col},
+                work_order_id INTEGER NOT NULL,
+                part_name TEXT NOT NULL,
+                part_number TEXT,
+                quantity REAL DEFAULT 1.0,
+                unit_cost REAL DEFAULT 0.0
+            )
+        """)
+        self._execute(f"""
+            CREATE TABLE IF NOT EXISTS work_order_labor (
+                {id_col},
+                work_order_id INTEGER NOT NULL,
+                tech_name TEXT NOT NULL,
+                hours REAL DEFAULT 0.0,
+                logged_at TEXT
+            )
+        """)
+
+    # Parts Catalog CRUD
+    def add_catalog_part(self, part_name, part_number, unit_cost, notes):
+        self.ensure_cost_and_labor_tables()
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._execute(
+            "INSERT INTO inventory_parts (part_name, part_number, unit_cost, notes, created_at) VALUES (%s, %s, %s, %s, %s)",
+            (part_name, part_number, float(unit_cost), notes, now)
+        )
+
+    def get_catalog_parts(self, search_query=""):
+        self.ensure_cost_and_labor_tables()
+        query = "SELECT id, part_name, part_number, unit_cost, notes, created_at FROM inventory_parts WHERE 1=1"
+        params = []
+        if search_query:
+            query += " AND (part_name LIKE %s OR part_number LIKE %s OR notes LIKE %s)"
+            w = f"%{search_query}%"
+            params.extend([w, w, w])
+        query += " ORDER BY part_name ASC"
+        return self._execute(query, tuple(params), fetch=True)
+
+    def update_catalog_part(self, part_id, part_name, part_number, unit_cost, notes):
+        self.ensure_cost_and_labor_tables()
+        self._execute(
+            "UPDATE inventory_parts SET part_name = %s, part_number = %s, unit_cost = %s, notes = %s WHERE id = %s",
+            (part_name, part_number, float(unit_cost), notes, part_id)
+        )
+
+    def delete_catalog_part(self, part_id):
+        self.ensure_cost_and_labor_tables()
+        self._execute("DELETE FROM inventory_parts WHERE id = %s", (part_id,))
+
+    # Work Order Parts & Costs
+    def add_wo_part(self, wo_id, part_name, part_number, quantity, unit_cost):
+        self.ensure_cost_and_labor_tables()
+        self._execute(
+            "INSERT INTO work_order_parts (work_order_id, part_name, part_number, quantity, unit_cost) VALUES (%s, %s, %s, %s, %s)",
+            (wo_id, part_name, part_number, float(quantity), float(unit_cost))
+        )
+
+    def get_wo_parts(self, wo_id):
+        self.ensure_cost_and_labor_tables()
+        return self._execute(
+            "SELECT id, part_name, part_number, quantity, unit_cost FROM work_order_parts WHERE work_order_id = %s ORDER BY id ASC",
+            (wo_id,), fetch=True
+        )
+
+    def delete_wo_part(self, row_id):
+        self.ensure_cost_and_labor_tables()
+        self._execute("DELETE FROM work_order_parts WHERE id = %s", (row_id,))
+
+    # Work Order Technician Labor Hours
+    def add_wo_labor(self, wo_id, tech_name, hours):
+        self.ensure_cost_and_labor_tables()
+        now = datetime.now().strftime("%m/%d/%Y")
+        self._execute(
+            "INSERT INTO work_order_labor (work_order_id, tech_name, hours, logged_at) VALUES (%s, %s, %s, %s)",
+            (wo_id, tech_name, float(hours), now)
+        )
+
+    def get_wo_labor(self, wo_id):
+        self.ensure_cost_and_labor_tables()
+        return self._execute(
+            "SELECT id, tech_name, hours, logged_at FROM work_order_labor WHERE work_order_id = %s ORDER BY id ASC",
+            (wo_id,), fetch=True
+        )
+
+    def delete_wo_labor(self, row_id):
+        self.ensure_cost_and_labor_tables()
+        self._execute("DELETE FROM work_order_labor WHERE id = %s", (row_id,))
+
+    # ---------------- DOWNTIME & MTTR KPI METHODS ---------------- #
+
+    def ensure_downtime_column(self):
+        try:
+            self._execute("ALTER TABLE work_orders ADD COLUMN downtime_hours REAL DEFAULT 0.0")
+        except Exception:
+            pass
+
+    def update_wo_downtime(self, wo_id, downtime_hours):
+        self.ensure_downtime_column()
+        self._execute(
+            "UPDATE work_orders SET downtime_hours = %s WHERE id = %s",
+            (float(downtime_hours), wo_id)
+        )
+
+    def get_wo_downtime(self, wo_id):
+        self.ensure_downtime_column()
+        rows = self._execute("SELECT downtime_hours FROM work_orders WHERE id = %s", (wo_id,), fetch=True)
+        if rows and rows[0][0] is not None:
+            return float(rows[0][0])
+        return 0.0
+
+    def get_downtime_kpis(self, asset_filter="All Machines"):
+        """Calculates Total Downtime, PM Downtime, and Mean Time to Repair (MTTR)."""
+        self.ensure_downtime_column()
+        query = "SELECT title, asset, status, pm_template_id, downtime_hours FROM work_orders WHERE 1=1"
+        params = []
+        if asset_filter and asset_filter != "All Machines":
+            query += " AND asset = %s"
+            params.append(asset_filter)
+
+        rows = self._execute(query, tuple(params), fetch=True)
+
+        total_downtime = 0.0
+        pm_downtime = 0.0
+        repair_downtimes = []
+
+        for title, asset, status, pm_id, dt_hrs in rows:
+            hrs = float(dt_hrs) if dt_hrs else 0.0
+            total_downtime += hrs
+
+            is_pm = (pm_id is not None) or (title and title.strip().startswith("[PM]"))
+            if is_pm:
+                pm_downtime += hrs
+            else:
+                if status == "Completed" and hrs > 0:
+                    repair_downtimes.append(hrs)
+
+        mttr = (sum(repair_downtimes) / len(repair_downtimes)) if repair_downtimes else 0.0
+        return {
+            "total_downtime": round(total_downtime, 2),
+            "pm_downtime": round(pm_downtime, 2),
+            "repair_downtime": round(total_downtime - pm_downtime, 2),
+            "mttr": round(mttr, 2),
+            "repair_count": len(repair_downtimes)
+        }

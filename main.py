@@ -7,6 +7,8 @@ from database import Database
 from history_view import HistoryView
 from equipment_view import EquipmentView
 from pm_view import PMView
+from inventory_view import InventoryView
+from metrics_view import MetricsView
 from image_helpers import copy_images_to_storage, serialize_image_list
 
 ctk.set_appearance_mode("System")
@@ -30,7 +32,7 @@ class MaintenanceApp(ctk.CTk):
         # Left Sidebar
         self.sidebar = ctk.CTkFrame(self, width=220, corner_radius=0)
         self.sidebar.grid(row=0, column=0, sticky="nsew")
-        self.sidebar.grid_rowconfigure(7, weight=1)
+        self.sidebar.grid_rowconfigure(9, weight=1)
 
         self.logo_label = ctk.CTkLabel(
             self.sidebar, text="🔧 CMMS Pro", font=ctk.CTkFont(size=22, weight="bold")
@@ -62,13 +64,23 @@ class MaintenanceApp(ctk.CTk):
         )
         self.btn_equipment.grid(row=5, column=0, padx=20, pady=8, sticky="ew")
 
+        self.btn_inventory = ctk.CTkButton(
+            self.sidebar, text="Parts & Costs", height=40, command=self.show_inventory
+        )
+        self.btn_inventory.grid(row=6, column=0, padx=20, pady=8, sticky="ew")
+
+        self.btn_metrics = ctk.CTkButton(
+            self.sidebar, text="KPIs & Downtime", height=40, command=self.show_metrics
+        )
+        self.btn_metrics.grid(row=7, column=0, padx=20, pady=8, sticky="ew")
+
         # Theme Switcher
         self.appearance_label = ctk.CTkLabel(self.sidebar, text="Theme:", anchor="w")
-        self.appearance_label.grid(row=8, column=0, padx=20, pady=(10, 0), sticky="w")
+        self.appearance_label.grid(row=10, column=0, padx=20, pady=(10, 0), sticky="w")
         self.appearance_menu = ctk.CTkOptionMenu(
             self.sidebar, values=["System", "Dark", "Light"], command=self.change_theme
         )
-        self.appearance_menu.grid(row=9, column=0, padx=20, pady=(5, 20), sticky="ew")
+        self.appearance_menu.grid(row=11, column=0, padx=20, pady=(5, 20), sticky="ew")
 
         # Right Main Container
         self.main_frame = ctk.CTkFrame(self, corner_radius=10)
@@ -388,6 +400,18 @@ class MaintenanceApp(ctk.CTk):
         self.current_page = "equipment"
         self.clear_main()
         view = EquipmentView(self.main_frame, self.db)
+        view.pack(fill="both", expand=True)
+
+    def show_inventory(self):
+        self.current_page = "inventory"
+        self.clear_main()
+        view = InventoryView(self.main_frame, self.db)
+        view.pack(fill="both", expand=True)
+
+    def show_metrics(self):
+        self.current_page = "metrics"
+        self.clear_main()
+        view = MetricsView(self.main_frame, self.db)
         view.pack(fill="both", expand=True)
 
 if __name__ == "__main__":
