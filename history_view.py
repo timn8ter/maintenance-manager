@@ -1,5 +1,8 @@
 import os
-from tkinter import messagebox
+import shutil
+import uuid
+from datetime import datetime
+from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
 from database import IMAGE_DIR
@@ -86,28 +89,192 @@ class HistoryView(ctk.CTkFrame):
             btn_frame.pack(side="right", padx=15, pady=10)
 
             ctk.CTkButton(
-                btn_frame, text="View Details", width=105,
+                btn_frame, text="Edit", width=65, fg_color="#d9822b", hover_color="#b5691e",
+                command=lambda r=row: self.open_edit_popup(r)
+            ).pack(side="left", padx=4)
+
+            ctk.CTkButton(
+                btn_frame, text="View Details", width=100,
                 command=lambda r=row: self.open_detail_popup(r)
-            ).pack(side="left", padx=5)
+            ).pack(side="left", padx=4)
 
             if wo_status == "Open":
                 ctk.CTkButton(
-                    btn_frame, text="Mark Complete", width=115,
+                    btn_frame, text="Complete", width=90,
                     fg_color="#2e8b57", hover_color="#246b43",
                     command=lambda wid=wo_id: self.mark_complete(wid)
-                ).pack(side="left", padx=5)
+                ).pack(side="left", padx=4)
 
     def mark_complete(self, wo_id):
         if messagebox.askyesno("Confirm Completion", f"Mark Work Order #{wo_id} as Completed?"):
             self.db.complete_work_order(wo_id)
             self.refresh_list()
 
+    def open_edit_popup(self, row):
+        wo_id, title, asset, priority, wo_status, due_date, desc, existing_img, created_at, completed_at = row
+        new_img_path = {"path": None}
+
+        formatted_due = due_date or ""
+        if formatted_due and "-" in formatted_due:
+            try:
+                formatted_due = datetime.strptime(formatted_due, "%Y-%m-%d").strftime("%m/%d/%Y")
+            except ValueError:
+                pass
+
+        popup = ctk.CTkToplevel(self)
+        popup.title(f"Edit Work Order #{wo_id}")
+        popup.geometry("920x680")
+        popup.minsize(820, 600)
+        popup.grab_set()
+
+        ctk.CTkLabel(popup, text=f"Edit Work Order #{wo_id}", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w", padx=25, pady=(18, 10))
+
+        body = ctk.CTkFrame(popup, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=25, pady=5)
+        body.grid_columnconfigure(0, weight=3)
+        body.grid_columnconfigure(1, weight=2)
+        body.grid_rowconfigure(0, weight=1)
+
+        left = ctk.CTkFrame(body, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 20))
+
+        ctk.CTkLabel(left, text="Issue Title *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        title_entry = ctk.CTkEntry(left)
+        title_entry.insert(0, title)
+        title_entry.pack(fill="x", pady=(2, 10))
+
+        ctk.CTkLabel(left, text="Machine / Asset Name *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        machines = [eq[1] for eq in self.db.get_all_equipment()]
+        if asset and asset not in machines:
+            machines.insert(0, asset)
+        asset_combo = ctk.CTkComboBox(left, values=machines if machines else [asset])
+        asset_combo.set(asset)
+        asset_combo.pack(fill="x", pady=(2, 10))
+
+        row_box = ctk.CTkFrame(left, fg_color="transparent")
+        row_box.pack(fill="x", pady=(0, 10))
+        row_box.grid_columnconfigure((0, 1, 2), weight=1)
+
+        p_col = ctk.CTkFrame(row_box, fg_color="transparent")
+        p_col.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkLabel(p_col, text="Priority", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        prio_menu = ctk.CTkOptionMenu(p_col, values=["Low", "Medium", "High", "Critical"])
+        prio_menu.set(priority or "Medium")
+        prio_menu.pack(fill="x", pady=(2, 0))
+
+        s_col = ctk.CTkFrame(row_box, fg_color="transparent")
+        s_col.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        ctk.CTkLabel(s_col, text="Status", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        status_menu = ctk.CTkOptionMenu(s_col, values=["Open", "Completed"])
+        status_menu.set(wo_status)
+        status_menu.pack(fill="x", pady=(2, 0))
+
+        d_col = ctk.CTkFrame(row_box, fg_color="transparent")
+        d_col.grid(row=0, column=2, sticky="ew")
+        ctk.CTkLabel(d_col, text="Due Date (MM/DD/YYYY)", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        date_entry = ctk.CTkEntry(d_col, placeholder_text="MM/DD/YYYY")
+        date_entry.insert(0, formatted_due)
+        date_entry.pack(fill="x", pady=(2, 0))
+
+        ctk.CTkLabel(left, text="Description / Notes", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        desc_box = ctk.CTkTextbox(left, height=110)
+        desc_box.insert("1.0", desc or "")
+        desc_box.pack(fill="both", expand=True, pady=(2, 10))
+
+        existing_steps = self.db.get_wo_steps(wo_id)
+        ctk.CTkLabel(left, text="Checklist Steps (One per line, optional):", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        steps_box = ctk.CTkTextbox(left, height=110)
+        if existing_steps:
+            steps_box.insert("1.0", "\n".join(s[2] for s in existing_steps))
+        steps_box.pack(fill="both", expand=True, pady=(2, 5))
+
+        right = ctk.CTkFrame(body, corner_radius=10)
+        right.grid(row=0, column=1, sticky="nsew", pady=(0, 5))
+
+        ctk.CTkLabel(right, text="Work Order Photo", font=ctk.CTkFont(size=16, weight="bold")).pack(pady=(20, 10))
+        preview_lbl = ctk.CTkLabel(
+            right, text="No picture attached", width=280, height=280,
+            fg_color=("gray85", "gray20"), corner_radius=8
+        )
+        preview_lbl.pack(padx=20, pady=10, expand=True)
+
+        def show_preview(path):
+            if path and os.path.exists(path):
+                img = Image.open(path)
+                img.thumbnail((270, 270))
+                ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+                preview_lbl.configure(image=ctk_img, text="")
+                preview_lbl.image = ctk_img
+
+        if existing_img:
+            show_preview(os.path.join(IMAGE_DIR, existing_img))
+
+        def pick_new_photo():
+            path = filedialog.askopenfilename(filetypes=[("Image Files", "*.png *.jpg *.jpeg *.bmp *.webp")])
+            if path:
+                new_img_path["path"] = path
+                show_preview(path)
+
+        ctk.CTkButton(right, text="Attach / Replace Photo...", height=36, command=pick_new_photo).pack(pady=(10, 20))
+
+        def save_changes():
+            new_title = title_entry.get().strip()
+            new_asset = asset_combo.get().strip()
+            new_due = date_entry.get().strip()
+            if not new_title or not new_asset:
+                messagebox.showwarning("Missing Info", "Title and Machine are required.", parent=popup)
+                return
+            if new_due:
+                try:
+                    datetime.strptime(new_due, "%m/%d/%Y")
+                except ValueError:
+                    messagebox.showwarning("Invalid Date", "Due Date must be formatted as MM/DD/YYYY (e.g., 12/31/2026).", parent=popup)
+                    return
+
+            final_img = existing_img
+            if new_img_path["path"]:
+                ext = os.path.splitext(new_img_path["path"])[1].lower()
+                final_img = f"{uuid.uuid4().hex}{ext}"
+                shutil.copy2(new_img_path["path"], os.path.join(IMAGE_DIR, final_img))
+
+            raw_steps = [s.strip() for s in steps_box.get("1.0", "end").splitlines() if s.strip()]
+            steps_to_save = raw_steps if (raw_steps or existing_steps) else None
+
+            self.db.update_work_order(
+                wo_id, new_title, new_asset, prio_menu.get(), status_menu.get(),
+                new_due, desc_box.get("1.0", "end").strip(), final_img, steps_to_save
+            )
+            popup.destroy()
+            self.refresh_list()
+            messagebox.showinfo("Updated", f"Work Order #{wo_id} updated!")
+
+        btn_bar = ctk.CTkFrame(popup, fg_color="transparent")
+        btn_bar.pack(fill="x", padx=25, pady=(10, 20))
+
+        ctk.CTkButton(
+            btn_bar, text="Save Changes", height=44,
+            fg_color="#2e8b57", hover_color="#246b43", font=ctk.CTkFont(size=15, weight="bold"),
+            command=save_changes
+        ).pack(side="left", fill="x", expand=True, padx=(0, 10))
+
+        def delete_wo():
+            if messagebox.askyesno("Delete Work Order", f"Permanently delete Work Order #{wo_id}?", parent=popup):
+                self.db.delete_work_order(wo_id)
+                popup.destroy()
+                self.refresh_list()
+
+        ctk.CTkButton(
+            btn_bar, text="Delete", width=110, height=44,
+            fg_color="#d9534f", hover_color="#b52b27", font=ctk.CTkFont(weight="bold"),
+            command=delete_wo
+        ).pack(side="right")
+
     def open_detail_popup(self, row):
         wo_id, title, asset, priority, wo_status, due_date, desc, img_file, created_at, completed_at = row
 
         popup = ctk.CTkToplevel(self)
         popup.title(f"Work Order #{wo_id} Details")
-        popup.geometry("640x640")
+        popup.geometry("680x660")
         popup.grab_set()
 
         def on_close():
@@ -119,7 +286,6 @@ class HistoryView(ctk.CTkFrame):
         scroll = ctk.CTkScrollableFrame(popup)
         scroll.pack(fill="both", expand=True, padx=15, pady=15)
 
-        # Header + Print Button
         hdr_row = ctk.CTkFrame(scroll, fg_color="transparent")
         hdr_row.pack(fill="x", pady=(5, 2))
 

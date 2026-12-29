@@ -159,8 +159,8 @@ class MaintenanceApp(ctk.CTk):
 
         d_frame = ctk.CTkFrame(row_frame, fg_color="transparent")
         d_frame.grid(row=0, column=1, sticky="ew")
-        ctk.CTkLabel(d_frame, text="Due Date (YYYY-MM-DD)", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        self.date_entry = ctk.CTkEntry(d_frame, placeholder_text="2026-12-31")
+        ctk.CTkLabel(d_frame, text="Due Date (MM/DD/YYYY)", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        self.date_entry = ctk.CTkEntry(d_frame, placeholder_text="12/31/2026")
         self.date_entry.pack(fill="x", pady=(2, 0))
 
         ctk.CTkLabel(left_col, text="Detailed Description / Notes", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
@@ -215,9 +215,9 @@ class MaintenanceApp(ctk.CTk):
 
         if due_date:
             try:
-                datetime.strptime(due_date, "%Y-%m-%d")
+                datetime.strptime(due_date, "%m/%d/%Y")
             except ValueError:
-                messagebox.showwarning("Invalid Date", "Due Date must be formatted as YYYY-MM-DD (e.g., 2026-12-31).")
+                messagebox.showwarning("Invalid Date", "Due Date must be formatted as MM/DD/YYYY (e.g., 12/31/2026).")
                 return
 
         saved_filename = ""

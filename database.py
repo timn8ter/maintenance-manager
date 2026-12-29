@@ -198,10 +198,10 @@ class Database:
         conn.close()
 
         try:
-            base_dt = datetime.strptime(due_date, "%Y-%m-%d")
+            base_dt = self.parse_date(due_date) or datetime.now()
         except ValueError:
             base_dt = datetime.now()
-        next_dt = (base_dt + timedelta(days=int(freq_days))).strftime("%Y-%m-%d")
+        next_dt = (base_dt + timedelta(days=int(freq_days))).strftime("%m/%d/%Y")
         self._execute("UPDATE pm_templates SET next_due_date = %s WHERE id = %s", (next_dt, pm_id))
 
     def get_wo_steps(self, wo_id):
@@ -246,16 +246,76 @@ class Database:
         query = "UPDATE work_orders SET status = 'Completed', completed_at = %s WHERE id = %s"
         self._execute(query, (now, wo_id))
 
+    @staticmethod
+    def parse_date(date_str):
+        if not date_str:
+            return None
+        for fmt in ("%m/%d/%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(date_str.strip(), fmt)
+            except ValueError:
+                continue
+        return None
+
     def get_dashboard_stats(self):
-        today = datetime.now().strftime("%Y-%m-%d")
-        open_count = self._execute("SELECT COUNT(*) FROM work_orders WHERE status = 'Open'", fetch=True)[0][0]
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        open_orders = self._execute("SELECT id, title, asset, priority, due_date FROM work_orders WHERE status = 'Open'", fetch=True)
         completed_count = self._execute("SELECT COUNT(*) FROM work_orders WHERE status = 'Completed'", fetch=True)[0][0]
-        overdue_count = self._execute(
-            "SELECT COUNT(*) FROM work_orders WHERE status = 'Open' AND due_date != '' AND due_date < %s",
-            (today,), fetch=True
-        )[0][0]
+        overdue_count = 0
+        for row in open_orders:
+            dt = self.parse_date(row[4])
+            if dt and dt < today:
+                overdue_count += 1
         return {
-            "open": open_count,
+            "open": len(open_orders),
             "completed": completed_count,
             "overdue": overdue_count
         }
+
+    # ---------------- STEP 8: UPDATE & DELETE METHODS ---------------- #
+
+    def update_equipment(self, eq_id, asset_name, department, manufacturer, model, serial_number, notes, image_filename, manual_filename):
+        query = """
+            UPDATE equipment
+            SET asset_name = %s, department = %s, manufacturer = %s, model = %s,
+                serial_number = %s, notes = %s, image_filename = %s, manual_filename = %s
+            WHERE id = %s
+        """
+        self._execute(query, (asset_name, department, manufacturer, model, serial_number, notes, image_filename, manual_filename, eq_id))
+
+    def delete_equipment(self, eq_id):
+        self._execute("DELETE FROM equipment WHERE id = %s", (eq_id,))
+
+    def update_work_order(self, wo_id, title, asset, priority, status, due_date, description, image_filename, steps_list=None):
+        query = """
+            UPDATE work_orders
+            SET title = %s, asset = %s, priority = %s, status = %s,
+                due_date = %s, description = %s, image_filename = %s
+            WHERE id = %s
+        """
+        self._execute(query, (title, asset, priority, status, due_date, description, image_filename, wo_id))
+
+        if steps_list is not None:
+            self._execute("DELETE FROM work_order_steps WHERE work_order_id = %s", (wo_id,))
+            for idx, step in enumerate(steps_list, start=1):
+                self._execute(
+                    "INSERT INTO work_order_steps (work_order_id, step_order, step_text, is_completed) VALUES (%s, %s, %s, 0)",
+                    (wo_id, idx, step)
+                )
+
+    def delete_work_order(self, wo_id):
+        self._execute("DELETE FROM work_order_steps WHERE work_order_id = %s", (wo_id,))
+        self._execute("DELETE FROM work_orders WHERE id = %s", (wo_id,))
+
+    def update_pm_template(self, pm_id, title, asset_name, frequency_days, priority, next_due_date, steps_list):
+        steps_text = "\n".join(steps_list)
+        query = """
+            UPDATE pm_templates
+            SET title = %s, asset_name = %s, frequency_days = %s, priority = %s,
+                next_due_date = %s, steps_text = %s
+            WHERE id = %s
+        """
+        self._execute(query, (title, asset_name, frequency_days, priority, next_due_date, steps_text, pm_id))
+
+    def delete_pm_template(self, pm_id):
+        self._execute("DELETE FROM pm_templates WHERE id = %s", (pm_id,))

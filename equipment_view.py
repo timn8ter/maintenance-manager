@@ -25,7 +25,7 @@ class EquipmentView(ctk.CTkFrame):
         ctk.CTkButton(
             top_bar, text="+ Add Equipment", height=38,
             fg_color="#2e8b57", hover_color="#246b43", font=ctk.CTkFont(weight="bold"),
-            command=self.open_add_popup
+            command=lambda: self.open_form_popup(existing_row=None)
         ).pack(side="right")
 
         search_bar = ctk.CTkFrame(self, fg_color="transparent")
@@ -86,10 +86,18 @@ class EquipmentView(ctk.CTkFrame):
             sub_text = "  |  ".join(specs) if specs else "No manufacturer/model details recorded"
             ctk.CTkLabel(info_frame, text=sub_text, font=ctk.CTkFont(size=12), text_color="gray70").pack(anchor="w", pady=(2, 0))
 
+            btns = ctk.CTkFrame(card, fg_color="transparent")
+            btns.pack(side="right", padx=15, pady=10)
+
             ctk.CTkButton(
-                card, text="Inspect Machine", width=120,
+                btns, text="Edit", width=70, fg_color="#d9822b", hover_color="#b5691e",
+                command=lambda r=row: self.open_form_popup(existing_row=r)
+            ).pack(side="left", padx=5)
+
+            ctk.CTkButton(
+                btns, text="Inspect Machine", width=120,
                 command=lambda r=row: self.open_detail_popup(r)
-            ).pack(side="right", padx=15, pady=10)
+            ).pack(side="left", padx=5)
 
     def open_pdf(self, pdf_path):
         if not os.path.exists(pdf_path):
@@ -105,16 +113,20 @@ class EquipmentView(ctk.CTkFrame):
         except Exception as e:
             messagebox.showerror("Error Opening PDF", f"Could not open PDF viewer:\n{e}")
 
-    def open_add_popup(self):
+    def open_form_popup(self, existing_row=None):
         self.selected_image_path = None
         self.selected_manual_path = None
+        is_edit = existing_row is not None
 
         popup = ctk.CTkToplevel(self)
-        popup.title("Register New Equipment")
-        popup.geometry("680x620")
+        popup.title("Edit Equipment" if is_edit else "Register New Equipment")
+        popup.geometry("680x630")
         popup.grab_set()
 
-        ctk.CTkLabel(popup, text="Add New Machine / Asset", font=ctk.CTkFont(size=22, weight="bold")).pack(anchor="w", padx=20, pady=(15, 10))
+        ctk.CTkLabel(
+            popup, text="Edit Machine / Asset" if is_edit else "Add New Machine / Asset",
+            font=ctk.CTkFont(size=22, weight="bold")
+        ).pack(anchor="w", padx=20, pady=(15, 10))
 
         body = ctk.CTkFrame(popup, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=20, pady=5)
@@ -125,7 +137,7 @@ class EquipmentView(ctk.CTkFrame):
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 15))
 
         ctk.CTkLabel(left, text="Asset Name / ID *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        name_entry = ctk.CTkEntry(left, placeholder_text="e.g., CNC Mill #2 or Press-104")
+        name_entry = ctk.CTkEntry(left, placeholder_text="e.g., CNC Mill #2")
         name_entry.pack(fill="x", pady=(2, 8))
 
         ctk.CTkLabel(left, text="Department / Production Line", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
@@ -133,7 +145,7 @@ class EquipmentView(ctk.CTkFrame):
         dept_entry.pack(fill="x", pady=(2, 8))
 
         ctk.CTkLabel(left, text="Manufacturer", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        mfg_entry = ctk.CTkEntry(left, placeholder_text="e.g., Haas, Siemens, Fanuc")
+        mfg_entry = ctk.CTkEntry(left, placeholder_text="e.g., Haas, Siemens")
         mfg_entry.pack(fill="x", pady=(2, 8))
 
         ms_frame = ctk.CTkFrame(left, fg_color="transparent")
@@ -143,13 +155,13 @@ class EquipmentView(ctk.CTkFrame):
         m_col = ctk.CTkFrame(ms_frame, fg_color="transparent")
         m_col.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         ctk.CTkLabel(m_col, text="Model #", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        model_entry = ctk.CTkEntry(m_col, placeholder_text="e.g., VF-2SS")
+        model_entry = ctk.CTkEntry(m_col)
         model_entry.pack(fill="x", pady=(2, 0))
 
         s_col = ctk.CTkFrame(ms_frame, fg_color="transparent")
         s_col.grid(row=0, column=1, sticky="ew")
         ctk.CTkLabel(s_col, text="Serial #", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        serial_entry = ctk.CTkEntry(s_col, placeholder_text="e.g., SN-994821")
+        serial_entry = ctk.CTkEntry(s_col)
         serial_entry.pack(fill="x", pady=(2, 0))
 
         ctk.CTkLabel(left, text="Equipment Notes / Specs", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
@@ -166,6 +178,14 @@ class EquipmentView(ctk.CTkFrame):
         )
         preview_lbl.pack(padx=12, pady=5)
 
+        def show_preview(path):
+            if path and os.path.exists(path):
+                img = Image.open(path)
+                img.thumbnail((145, 145))
+                ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+                preview_lbl.configure(image=ctk_img, text="")
+                preview_lbl.image = ctk_img
+
         def pick_eq_photo():
             path = filedialog.askopenfilename(
                 title="Select Machine Photo",
@@ -173,13 +193,9 @@ class EquipmentView(ctk.CTkFrame):
             )
             if path:
                 self.selected_image_path = path
-                img = Image.open(path)
-                img.thumbnail((145, 145))
-                ctk_img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
-                preview_lbl.configure(image=ctk_img, text="")
-                preview_lbl.image = ctk_img
+                show_preview(path)
 
-        ctk.CTkButton(right, text="Attach Photo...", command=pick_eq_photo).pack(pady=(4, 15))
+        ctk.CTkButton(right, text="Attach / Replace Photo...", command=pick_eq_photo).pack(pady=(4, 15))
 
         ctk.CTkLabel(right, text="Operator Manual (PDF)", font=ctk.CTkFont(weight="bold")).pack(pady=(5, 2))
         manual_lbl = ctk.CTkLabel(right, text="No PDF selected", font=ctk.CTkFont(size=12), text_color="gray70", wraplength=180)
@@ -194,7 +210,22 @@ class EquipmentView(ctk.CTkFrame):
                 self.selected_manual_path = path
                 manual_lbl.configure(text=os.path.basename(path), text_color="#5bc0de")
 
-        ctk.CTkButton(right, text="Attach PDF Manual...", command=pick_eq_manual).pack(pady=(4, 15))
+        ctk.CTkButton(right, text="Attach / Replace PDF...", command=pick_eq_manual).pack(pady=(4, 15))
+
+        existing_img = ""
+        existing_pdf = ""
+        if is_edit:
+            eq_id, name, dept, mfg, model, serial, notes, existing_img, existing_pdf, _ = existing_row
+            name_entry.insert(0, name or "")
+            dept_entry.insert(0, dept or "")
+            mfg_entry.insert(0, mfg or "")
+            model_entry.insert(0, model or "")
+            serial_entry.insert(0, serial or "")
+            notes_box.insert("1.0", notes or "")
+            if existing_img:
+                show_preview(os.path.join(IMAGE_DIR, existing_img))
+            if existing_pdf:
+                manual_lbl.configure(text="PDF Attached (Keep or Replace)", text_color="#5bc0de")
 
         def save_equipment():
             name = name_entry.get().strip()
@@ -202,39 +233,57 @@ class EquipmentView(ctk.CTkFrame):
                 messagebox.showwarning("Missing Info", "Asset Name / ID is required.", parent=popup)
                 return
 
-            saved_img_name = ""
+            final_img = existing_img
             if self.selected_image_path:
                 ext = os.path.splitext(self.selected_image_path)[1].lower()
-                saved_img_name = f"{uuid.uuid4().hex}{ext}"
-                shutil.copy2(self.selected_image_path, os.path.join(IMAGE_DIR, saved_img_name))
+                final_img = f"{uuid.uuid4().hex}{ext}"
+                shutil.copy2(self.selected_image_path, os.path.join(IMAGE_DIR, final_img))
 
-            saved_pdf_name = ""
+            final_pdf = existing_pdf
             if self.selected_manual_path:
-                saved_pdf_name = f"{uuid.uuid4().hex}.pdf"
-                shutil.copy2(self.selected_manual_path, os.path.join(MANUAL_DIR, saved_pdf_name))
+                final_pdf = f"{uuid.uuid4().hex}.pdf"
+                shutil.copy2(self.selected_manual_path, os.path.join(MANUAL_DIR, final_pdf))
 
             try:
-                self.db.add_equipment(
-                    name,
-                    dept_entry.get().strip(),
-                    mfg_entry.get().strip(),
-                    model_entry.get().strip(),
-                    serial_entry.get().strip(),
-                    notes_box.get("1.0", "end").strip(),
-                    saved_img_name,
-                    saved_pdf_name
-                )
+                if is_edit:
+                    self.db.update_equipment(
+                        existing_row[0], name, dept_entry.get().strip(), mfg_entry.get().strip(),
+                        model_entry.get().strip(), serial_entry.get().strip(),
+                        notes_box.get("1.0", "end").strip(), final_img, final_pdf
+                    )
+                else:
+                    self.db.add_equipment(
+                        name, dept_entry.get().strip(), mfg_entry.get().strip(),
+                        model_entry.get().strip(), serial_entry.get().strip(),
+                        notes_box.get("1.0", "end").strip(), final_img, final_pdf
+                    )
                 popup.destroy()
                 self.refresh_list()
-                messagebox.showinfo("Saved", f"'{name}' added to Equipment Registry!")
+                messagebox.showinfo("Saved", f"Equipment '{name}' saved!")
             except Exception as e:
                 messagebox.showerror("Error", f"Could not save equipment:\n{e}", parent=popup)
 
+        btn_bar = ctk.CTkFrame(popup, fg_color="transparent")
+        btn_bar.pack(fill="x", padx=20, pady=(5, 15))
+
         ctk.CTkButton(
-            popup, text="Save Equipment", height=42,
+            btn_bar, text="Save Changes" if is_edit else "Save Equipment", height=42,
             fg_color="#2e8b57", hover_color="#246b43", font=ctk.CTkFont(size=15, weight="bold"),
             command=save_equipment
-        ).pack(fill="x", padx=20, pady=(5, 15))
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8 if is_edit else 0))
+
+        if is_edit:
+            def delete_this_eq():
+                if messagebox.askyesno("Delete Equipment", f"Permanently delete '{existing_row[1]}'?", parent=popup):
+                    self.db.delete_equipment(existing_row[0])
+                    popup.destroy()
+                    self.refresh_list()
+
+            ctk.CTkButton(
+                btn_bar, text="Delete", width=100, height=42,
+                fg_color="#d9534f", hover_color="#b52b27", font=ctk.CTkFont(weight="bold"),
+                command=delete_this_eq
+            ).pack(side="right")
 
     def open_detail_popup(self, row):
         eq_id, name, dept, mfg, model, serial, notes, img_file, manual_file, created_at = row
