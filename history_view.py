@@ -9,7 +9,7 @@ from database import IMAGE_DIR
 from pdf_export import export_work_order_pdf
 
 class HistoryView(ctk.CTkFrame):
-    def __init__(self, parent, db):
+    def __init__(self, parent, db, initial_filter="All"):
         super().__init__(parent, fg_color="transparent")
         self.db = db
 
@@ -22,9 +22,9 @@ class HistoryView(ctk.CTkFrame):
         filter_bar.pack(fill="x", padx=25, pady=(0, 10))
 
         self.status_filter = ctk.CTkSegmentedButton(
-            filter_bar, values=["All", "Open", "Completed"], command=lambda _: self.refresh_list()
+            filter_bar, values=["All", "Open", "Overdue", "Completed"], command=lambda _: self.refresh_list()
         )
-        self.status_filter.set("All")
+        self.status_filter.set(initial_filter if initial_filter in ["All", "Open", "Overdue", "Completed"] else "All")
         self.status_filter.pack(side="left", padx=(0, 15))
 
         self.search_entry = ctk.CTkEntry(
@@ -42,13 +42,25 @@ class HistoryView(ctk.CTkFrame):
         for widget in self.wo_scroll.winfo_children():
             widget.destroy()
 
-        status = self.status_filter.get()
+        selected_tab = self.status_filter.get()
         search = self.search_entry.get().strip()
-        orders = self.db.get_work_orders(status_filter=status, search_query=search)
+
+        # Overdue orders are a subset of Open orders
+        db_status = "Open" if selected_tab == "Overdue" else selected_tab
+        orders = self.db.get_work_orders(status_filter=db_status, search_query=search)
+
+        if selected_tab == "Overdue":
+            today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            overdue_only = []
+            for row in orders:
+                dt = self.db.parse_date(row[5])
+                if dt and dt < today:
+                    overdue_only.append(row)
+            orders = overdue_only
 
         if not orders:
             ctk.CTkLabel(
-                self.wo_scroll, text="No work orders match your filter.", text_color="gray"
+                self.wo_scroll, text=f"No {selected_tab.lower()} work orders found.", text_color="gray"
             ).pack(pady=40)
             return
 

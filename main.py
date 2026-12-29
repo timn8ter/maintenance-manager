@@ -99,18 +99,27 @@ class MaintenanceApp(ctk.CTk):
         cards_frame.pack(fill="x", padx=20, pady=10)
         cards_frame.grid_columnconfigure((0, 1, 2), weight=1)
 
-        self._create_stat_card(cards_frame, "Open Work Orders", stats["open"], "#1f6aa5", col=0)
-        self._create_stat_card(cards_frame, "Overdue Orders", stats["overdue"], "#d9534f", col=1)
-        self._create_stat_card(cards_frame, "Completed Orders", stats["completed"], "#2e8b57", col=2)
+        self._create_stat_card(cards_frame, "Open Work Orders", stats["open"], "#1f6aa5", col=0, target_filter="Open")
+        self._create_stat_card(cards_frame, "Overdue Orders", stats["overdue"], "#d9534f", col=1, target_filter="Overdue")
+        self._create_stat_card(cards_frame, "Completed Orders", stats["completed"], "#2e8b57", col=2, target_filter="Completed")
 
-    def _create_stat_card(self, parent, title, count, color, col):
-        card = ctk.CTkFrame(parent, corner_radius=12, border_width=2, border_color=color)
+    def _create_stat_card(self, parent, title, count, color, col, target_filter):
+        card = ctk.CTkFrame(parent, corner_radius=12, border_width=2, border_color=color, cursor="hand2")
         card.grid(row=0, column=col, padx=10, pady=10, sticky="nsew")
 
-        ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=15)).pack(pady=(15, 5))
-        ctk.CTkLabel(
-            card, text=str(count), font=ctk.CTkFont(size=36, weight="bold"), text_color=color
-        ).pack(pady=(0, 15))
+        lbl_title = ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=15, weight="bold"), cursor="hand2")
+        lbl_title.pack(pady=(15, 5))
+
+        lbl_count = ctk.CTkLabel(
+            card, text=str(count), font=ctk.CTkFont(size=38, weight="bold"), text_color=color, cursor="hand2"
+        )
+        lbl_count.pack(pady=(0, 5))
+
+        lbl_hint = ctk.CTkLabel(card, text="Click to view →", font=ctk.CTkFont(size=12), text_color="gray60", cursor="hand2")
+        lbl_hint.pack(pady=(0, 12))
+
+        for widget in (card, lbl_title, lbl_count, lbl_hint):
+            widget.bind("<Button-1>", lambda _, f=target_filter: self.show_history(initial_filter=f))
 
     # ---------------- CREATE WORK ORDER PAGE ---------------- #
 
@@ -236,9 +245,9 @@ class MaintenanceApp(ctk.CTk):
 
     # ---------------- NAVIGATION PAGES ---------------- #
 
-    def show_history(self):
+    def show_history(self, initial_filter="All"):
         self.clear_main()
-        view = HistoryView(self.main_frame, self.db)
+        view = HistoryView(self.main_frame, self.db, initial_filter=initial_filter)
         view.pack(fill="both", expand=True)
 
     def show_pm(self):
