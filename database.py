@@ -319,3 +319,31 @@ class Database:
 
     def delete_pm_template(self, pm_id):
         self._execute("DELETE FROM pm_templates WHERE id = %s", (pm_id,))
+
+    # ---------------- DASHBOARD ACTION TABLE METHODS ---------------- #
+
+    def get_dashboard_action_items(self):
+        """Returns open work orders sorted by due date, plus PM schedules due soon."""
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+        open_wos = self._execute(
+            "SELECT id, title, asset, priority, status, due_date, description, image_filename, created_at, completed_at FROM work_orders WHERE status = 'Open'",
+            fetch=True
+        )
+
+        # Sort open work orders: Overdue/earliest due dates first, no-due-date last
+        def wo_sort_key(row):
+            dt = self.parse_date(row[5])
+            return (0, dt) if dt else (1, datetime.max)
+
+        sorted_wos = sorted(open_wos, key=wo_sort_key)
+
+        # Upcoming PM templates due within 14 days (or already overdue)
+        all_pms = self.get_all_pm_templates()
+        upcoming_pms = []
+        for pm in all_pms:
+            pm_dt = self.parse_date(pm[5])
+            if pm_dt and (pm_dt - today).days <= 14:
+                upcoming_pms.append(pm)
+
+        return sorted_wos, upcoming_pms

@@ -18,11 +18,12 @@ class MaintenanceApp(ctk.CTk):
         super().__init__()
 
         self.title("Maintenance Manager (CMMS)")
-        self.geometry("1100x720")
-        self.minsize(940, 620)
+        self.geometry("1120x740")
+        self.minsize(960, 640)
 
         self.db = Database()
         self.selected_image_path = None
+        self.current_page = "dashboard"
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -75,6 +76,13 @@ class MaintenanceApp(ctk.CTk):
         self.main_frame.grid(row=0, column=1, sticky="nsew", padx=20, pady=20)
 
         self.show_dashboard()
+        self.auto_refresh_loop()
+
+    def auto_refresh_loop(self):
+        """Refreshes the Dashboard every 30 seconds for multi-user network sync."""
+        if self.current_page == "dashboard":
+            self.show_dashboard()
+        self.after(30000, self.auto_refresh_loop)
 
     def clear_main(self):
         for widget in self.main_frame.winfo_children():
@@ -86,44 +94,150 @@ class MaintenanceApp(ctk.CTk):
     # ---------------- DASHBOARD PAGE ---------------- #
 
     def show_dashboard(self):
+        self.current_page = "dashboard"
         self.clear_main()
 
-        header = ctk.CTkLabel(
-            self.main_frame, text="Maintenance Dashboard", font=ctk.CTkFont(size=26, weight="bold")
-        )
-        header.pack(anchor="w", padx=25, pady=(20, 15))
+        top_hdr = ctk.CTkFrame(self.main_frame, fg_color="transparent")
+        top_hdr.pack(fill="x", padx=25, pady=(20, 10))
+
+        ctk.CTkLabel(
+            top_hdr, text="Maintenance Dashboard", font=ctk.CTkFont(size=26, weight="bold")
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            top_hdr, text="↻ Refresh", width=95, height=32,
+            fg_color=("gray75", "gray28"), command=self.show_dashboard
+        ).pack(side="right")
 
         stats = self.db.get_dashboard_stats()
 
         cards_frame = ctk.CTkFrame(self.main_frame, fg_color="transparent")
-        cards_frame.pack(fill="x", padx=20, pady=10)
+        cards_frame.pack(fill="x", padx=20, pady=5)
         cards_frame.grid_columnconfigure((0, 1, 2), weight=1)
 
         self._create_stat_card(cards_frame, "Open Work Orders", stats["open"], "#1f6aa5", col=0, target_filter="Open")
         self._create_stat_card(cards_frame, "Overdue Orders", stats["overdue"], "#d9534f", col=1, target_filter="Overdue")
         self._create_stat_card(cards_frame, "Completed Orders", stats["completed"], "#2e8b57", col=2, target_filter="Completed")
 
+        self._build_dashboard_tables()
+
     def _create_stat_card(self, parent, title, count, color, col, target_filter):
         card = ctk.CTkFrame(parent, corner_radius=12, border_width=2, border_color=color, cursor="hand2")
-        card.grid(row=0, column=col, padx=10, pady=10, sticky="nsew")
+        card.grid(row=0, column=col, padx=10, pady=8, sticky="nsew")
 
         lbl_title = ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=15, weight="bold"), cursor="hand2")
-        lbl_title.pack(pady=(15, 5))
+        lbl_title.pack(pady=(12, 2))
 
         lbl_count = ctk.CTkLabel(
-            card, text=str(count), font=ctk.CTkFont(size=38, weight="bold"), text_color=color, cursor="hand2"
+            card, text=str(count), font=ctk.CTkFont(size=36, weight="bold"), text_color=color, cursor="hand2"
         )
-        lbl_count.pack(pady=(0, 5))
+        lbl_count.pack(pady=(0, 2))
 
         lbl_hint = ctk.CTkLabel(card, text="Click to view →", font=ctk.CTkFont(size=12), text_color="gray60", cursor="hand2")
-        lbl_hint.pack(pady=(0, 12))
+        lbl_hint.pack(pady=(0, 10))
 
         for widget in (card, lbl_title, lbl_count, lbl_hint):
             widget.bind("<Button-1>", lambda _, f=target_filter: self.show_history(initial_filter=f))
 
+    def _build_dashboard_tables(self):
+        sorted_wos, upcoming_pms = self.db.get_dashboard_action_items()
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+        tables_wrap = ctk.CTkFrame(self.main_frame, fg_color="transparent")
+        tables_wrap.pack(fill="both", expand=True, padx=25, pady=(10, 20))
+        tables_wrap.grid_columnconfigure(0, weight=3)
+        tables_wrap.grid_columnconfigure(1, weight=2)
+        tables_wrap.grid_rowconfigure(0, weight=1)
+
+        # Left Table: Active & Overdue Work Orders
+        wo_panel = ctk.CTkFrame(tables_wrap, corner_radius=10)
+        wo_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+
+        ctk.CTkLabel(
+            wo_panel, text="Active & Overdue Work Orders", font=ctk.CTkFont(size=17, weight="bold")
+        ).pack(anchor="w", padx=15, pady=(12, 6))
+
+        wo_scroll = ctk.CTkScrollableFrame(wo_panel, fg_color="transparent")
+        wo_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 10))
+
+        if not sorted_wos:
+            ctk.CTkLabel(wo_scroll, text="All caught up! No open work orders.", text_color="gray").pack(pady=30)
+        else:
+            for row in sorted_wos:
+                wo_id, title, asset, priority, _, due_date, *_ = row
+                dt = self.db.parse_date(due_date)
+                is_overdue = dt is not None and dt < today
+
+                item = ctk.CTkFrame(wo_scroll, corner_radius=6, fg_color=("gray88", "gray20"))
+                item.pack(fill="x", pady=4, padx=4)
+
+                left_info = ctk.CTkFrame(item, fg_color="transparent")
+                left_info.pack(side="left", fill="both", expand=True, padx=10, pady=6)
+
+                ctk.CTkLabel(
+                    left_info, text=f"#{wo_id} • {title} [{asset}]", font=ctk.CTkFont(size=13, weight="bold")
+                ).pack(anchor="w")
+
+                due_str = f"OVERDUE ({due_date})" if is_overdue else (f"Due: {due_date}" if due_date else "No due date")
+                lbl_color = "#d9534f" if is_overdue else "gray70"
+                ctk.CTkLabel(
+                    left_info, text=f"{due_str}  |  Priority: {priority}", font=ctk.CTkFont(size=11), text_color=lbl_color
+                ).pack(anchor="w")
+
+                ctk.CTkButton(
+                    item, text="Open", width=60, height=28,
+                    command=lambda f="Overdue" if is_overdue else "Open": self.show_history(initial_filter=f)
+                ).pack(side="right", padx=10)
+
+        # Right Table: Upcoming PM Schedules (Due within 14 days)
+        pm_panel = ctk.CTkFrame(tables_wrap, corner_radius=10)
+        pm_panel.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+
+        ctk.CTkLabel(
+            pm_panel, text="PMs Due Within 14 Days", font=ctk.CTkFont(size=17, weight="bold")
+        ).pack(anchor="w", padx=15, pady=(12, 6))
+
+        pm_scroll = ctk.CTkScrollableFrame(pm_panel, fg_color="transparent")
+        pm_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 10))
+
+        if not upcoming_pms:
+            ctk.CTkLabel(pm_scroll, text="No PMs due in the next 14 days.", text_color="gray").pack(pady=30)
+        else:
+            for pm in upcoming_pms:
+                pm_id, pm_title, pm_asset, freq, prio, next_due, _ = pm
+                pm_dt = self.db.parse_date(next_due)
+                pm_overdue = pm_dt is not None and pm_dt < today
+
+                p_item = ctk.CTkFrame(pm_scroll, corner_radius=6, fg_color=("gray88", "gray20"))
+                p_item.pack(fill="x", pady=4, padx=4)
+
+                p_info = ctk.CTkFrame(p_item, fg_color="transparent")
+                p_info.pack(side="left", fill="both", expand=True, padx=10, pady=6)
+
+                ctk.CTkLabel(
+                    p_info, text=f"{pm_title} [{pm_asset}]", font=ctk.CTkFont(size=13, weight="bold")
+                ).pack(anchor="w")
+
+                due_lbl = f"OVERDUE ({next_due})" if pm_overdue else f"Due: {next_due}"
+                ctk.CTkLabel(
+                    p_info, text=due_lbl, font=ctk.CTkFont(size=11),
+                    text_color="#d9534f" if pm_overdue else "#5bc0de"
+                ).pack(anchor="w")
+
+                def quick_gen(pid=pm_id, t=pm_title):
+                    if messagebox.askyesno("Generate PM", f"Create active work order now for '{t}'?"):
+                        self.db.generate_wo_from_pm(pid)
+                        self.show_dashboard()
+
+                ctk.CTkButton(
+                    p_item, text="Start PM", width=75, height=28,
+                    fg_color="#1f6aa5", command=quick_gen
+                ).pack(side="right", padx=10)
+
     # ---------------- CREATE WORK ORDER PAGE ---------------- #
 
     def show_create_wo(self):
+        self.current_page = "create"
         self.clear_main()
         self.selected_image_path = None
 
@@ -246,16 +360,19 @@ class MaintenanceApp(ctk.CTk):
     # ---------------- NAVIGATION PAGES ---------------- #
 
     def show_history(self, initial_filter="All"):
+        self.current_page = "history"
         self.clear_main()
         view = HistoryView(self.main_frame, self.db, initial_filter=initial_filter)
         view.pack(fill="both", expand=True)
 
     def show_pm(self):
+        self.current_page = "pm"
         self.clear_main()
         view = PMView(self.main_frame, self.db)
         view.pack(fill="both", expand=True)
 
     def show_equipment(self):
+        self.current_page = "equipment"
         self.clear_main()
         view = EquipmentView(self.main_frame, self.db)
         view.pack(fill="both", expand=True)
