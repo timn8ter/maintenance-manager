@@ -534,3 +534,32 @@ class Database:
                FROM work_orders WHERE asset = %s ORDER BY id DESC""",
             (asset_name,), fetch=True
         )
+
+    # ---------------- WORK ORDER DUE-SOON & OVERDUE ALERTS ---------------- #
+
+    def get_due_soon_work_orders(self, lead_days=1):
+        """Returns Open work orders that are overdue or due within lead_days (default: today or tomorrow)."""
+        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        open_orders = self._execute(
+            "SELECT id, title, asset, priority, status, due_date, description, image_filename, created_at, completed_at FROM work_orders WHERE status = 'Open'",
+            fetch=True
+        )
+        urgent = []
+        for row in open_orders:
+            dt = self.parse_date(row[5])
+            if dt is not None:
+                days_diff = (dt - today).days
+                if days_diff <= lead_days:
+                    urgent.append((days_diff, row))
+        # Sort most overdue first
+        urgent.sort(key=lambda item: item[0])
+        return [item[1] for item in urgent]
+
+    def get_equipment_by_name(self, asset_name):
+        """Fetches a single machine's details (including manual_filename) by exact asset_name."""
+        rows = self._execute(
+            """SELECT id, asset_name, department, manufacturer, model, serial_number, notes, image_filename, manual_filename, created_at
+               FROM equipment WHERE asset_name = %s""",
+            (asset_name,), fetch=True
+        )
+        return rows[0] if rows else None

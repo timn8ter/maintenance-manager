@@ -1,10 +1,12 @@
 import csv
 import os
+import subprocess
+import sys
 from datetime import datetime
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image
-from database import IMAGE_DIR
+from database import IMAGE_DIR, MANUAL_DIR
 from pdf_export import export_work_order_pdf
 from image_helpers import parse_image_list, serialize_image_list, copy_images_to_storage
 
@@ -22,9 +24,9 @@ class HistoryView(ctk.CTkFrame):
         filter_bar.pack(fill="x", padx=25, pady=(0, 10))
 
         self.status_filter = ctk.CTkSegmentedButton(
-            filter_bar, values=["All", "Open", "Overdue", "Completed"], command=lambda _: self.refresh_list()
+            filter_bar, values=["All", "Open", "Due / Overdue", "Overdue", "Completed"], command=lambda _: self.refresh_list()
         )
-        self.status_filter.set(initial_filter if initial_filter in ["All", "Open", "Overdue", "Completed"] else "All")
+        self.status_filter.set(initial_filter if initial_filter in ["All", "Open", "Due / Overdue", "Overdue", "Completed"] else "All")
         self.status_filter.pack(side="left", padx=(0, 15))
 
         self.search_entry = ctk.CTkEntry(
@@ -51,12 +53,15 @@ class HistoryView(ctk.CTkFrame):
         selected_tab = self.status_filter.get()
         search = self.search_entry.get().strip()
 
-        db_status = "Open" if selected_tab == "Overdue" else selected_tab
+        db_status = "Open" if selected_tab in ("Overdue", "Due / Overdue") else selected_tab
         orders = self.db.get_work_orders(status_filter=db_status, search_query=search)
 
         if selected_tab == "Overdue":
             today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
             orders = [r for r in orders if (dt := self.db.parse_date(r[5])) and dt < today]
+        elif selected_tab == "Due / Overdue":
+            today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            orders = [r for r in orders if (dt := self.db.parse_date(r[5])) and (dt - today).days <= 1]
 
         if not orders:
             ctk.CTkLabel(
@@ -371,6 +376,31 @@ class HistoryView(ctk.CTkFrame):
         ).pack(side="right")
 
         ctk.CTkLabel(scroll, text=f"Machine / Asset: {asset}", font=ctk.CTkFont(size=15)).pack(anchor="w", pady=(0, 8))
+
+        # One-click access to Machine PDF Manuals from Equipment Registry
+        eq_record = self.db.get_equipment_by_name(asset)
+        if eq_record and eq_record[8]:
+            eq_pdfs = parse_image_list(eq_record[8])
+            if eq_pdfs:
+                pdf_bar = ctk.CTkFrame(scroll, fg_color="transparent")
+                pdf_bar.pack(fill="x", pady=(0, 6))
+                for idx, p_fn in enumerate(eq_pdfs, start=1):
+                    full_pdf = os.path.join(MANUAL_DIR, p_fn)
+                    def open_doc(p=full_pdf):
+                        if not os.path.exists(p):
+                            messagebox.showerror("File Missing", "PDF file not found in manuals folder.", parent=popup)
+                            return
+                        if sys.platform.startswith("win"):
+                            os.startfile(p)
+                        elif sys.platform == "darwin":
+                            subprocess.run(["open", p])
+                        else:
+                            subprocess.run(["xdg-open", p])
+                    ctk.CTkButton(
+                        pdf_bar, text=f"📄 Open {asset} Manual #{idx} (PDF)", height=32,
+                        fg_color="#1f6aa5", font=ctk.CTkFont(size=12, weight="bold"),
+                        command=open_doc
+                    ).pack(side="left", padx=(0, 8))
 
         # Machine Downtime Bar
         dt_bar = ctk.CTkFrame(scroll, corner_radius=8, fg_color=("gray88", "gray20"))
