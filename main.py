@@ -87,19 +87,56 @@ class MaintenanceApp(ctk.CTk):
         self.main_frame.grid(row=0, column=1, sticky="nsew", padx=20, pady=20)
 
         self.recent_auto_pms = self.db.auto_generate_due_pms(lead_days=3)
+        self.due_soon_wos = self.db.get_due_soon_work_orders(lead_days=1)
         self.show_dashboard()
+
+        startup_msgs = []
         if self.recent_auto_pms:
-            messagebox.showinfo(
-                "Scheduled PMs Generated",
-                "The following Preventative Maintenance work orders were automatically created:\n\n• " +
-                "\n• ".join(self.recent_auto_pms)
-            )
+            startup_msgs.append("AUTO-GENERATED PM WORK ORDERS:\n• " + "\n• ".join(self.recent_auto_pms))
+        if self.due_soon_wos:
+            due_lines = [f"#{w[0]} {w[1]} [{w[2]}] — Due: {w[5]}" for w in self.due_soon_wos]
+            startup_msgs.append("WORK ORDERS OVERDUE OR DUE WITHIN 1 DAY:\n• " + "\n• ".join(due_lines))
+
+        if startup_msgs:
+            msg_body = "\n\n".join(startup_msgs)
+            self.after(400, lambda: self.show_startup_alert_popup(msg_body))
         self.after(600000, self.auto_refresh_loop)
+
+    def show_startup_alert_popup(self, message_text):
+        alert_win = ctk.CTkToplevel(self)
+        alert_win.title("Maintenance Alerts")
+        alert_win.geometry("520x340")
+        alert_win.attributes("-topmost", True)
+        alert_win.grab_set()
+
+        ctk.CTkLabel(
+            alert_win, text="⚠️ Attention Needed: Maintenance Alerts",
+            font=ctk.CTkFont(size=18, weight="bold"), text_color="#d9534f"
+        ).pack(anchor="w", padx=20, pady=(18, 10))
+
+        box = ctk.CTkTextbox(alert_win, height=180)
+        box.insert("1.0", message_text)
+        box.configure(state="disabled")
+        box.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+
+        btns = ctk.CTkFrame(alert_win, fg_color="transparent")
+        btns.pack(fill="x", padx=20, pady=(0, 15))
+
+        ctk.CTkButton(
+            btns, text="View Due / Overdue Jobs", fg_color="#1f6aa5", font=ctk.CTkFont(weight="bold"),
+            command=lambda: (alert_win.destroy(), self.show_history(initial_filter="Due / Overdue"))
+        ).pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        ctk.CTkButton(
+            btns, text="OK / Dismiss", width=110, fg_color="gray40",
+            command=alert_win.destroy
+        ).pack(side="right")
 
     def auto_refresh_loop(self):
         newly_created = self.db.auto_generate_due_pms(lead_days=3)
         if newly_created:
             self.recent_auto_pms = newly_created
+        self.due_soon_wos = self.db.get_due_soon_work_orders(lead_days=1)
         if self.current_page == "dashboard":
             self.show_dashboard()
         self.after(600000, self.auto_refresh_loop)
@@ -138,6 +175,20 @@ class MaintenanceApp(ctk.CTk):
                 alert_bar, text="Dismiss", width=70, height=26, fg_color="#144870",
                 command=lambda: (setattr(self, "recent_auto_pms", []), self.show_dashboard())
             ).pack(side="right", padx=10, pady=6)
+
+        if getattr(self, "due_soon_wos", None):
+            due_bar = ctk.CTkFrame(self.main_frame, corner_radius=8, fg_color="#c9302c")
+            due_bar.pack(fill="x", padx=25, pady=(0, 8))
+            due_txt = f"⚠️ {len(self.due_soon_wos)} Open Work Order(s) Overdue or Due Within 1 Day!"
+            ctk.CTkLabel(due_bar, text=due_txt, font=ctk.CTkFont(size=13, weight="bold"), text_color="white").pack(side="left", padx=12, pady=8)
+            ctk.CTkButton(
+                due_bar, text="Dismiss", width=70, height=26, fg_color="#8c1d1a",
+                command=lambda: (setattr(self, "due_soon_wos", []), self.show_dashboard())
+            ).pack(side="right", padx=(4, 10), pady=6)
+            ctk.CTkButton(
+                due_bar, text="View Jobs", width=85, height=26, fg_color="#1f6aa5",
+                command=lambda: self.show_history(initial_filter="Due / Overdue")
+            ).pack(side="right", padx=4, pady=6)
 
         stats = self.db.get_dashboard_stats()
 
