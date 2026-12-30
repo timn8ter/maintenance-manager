@@ -13,3 +13,6 @@ images/*
 
 manuals/*
 !manuals/.gitkeep
+
+backups/*
+!backups/.gitkeep
