@@ -118,6 +118,17 @@ class EquipmentView(ctk.CTkFrame):
                 command=lambda r=row: self.open_detail_popup(r)
             ).pack(side="left", padx=5)
 
+            def quick_del_eq(eid=eq_id, m_name=name):
+                if messagebox.askyesno("Delete Equipment", f"Permanently delete '{m_name}' from the Equipment Registry?"):
+                    self.db.delete_equipment(eid)
+                    self.refresh_list()
+
+            ctk.CTkButton(
+                btns, text="Delete", width=68,
+                fg_color="#d9534f", hover_color="#b52b27",
+                command=quick_del_eq
+            ).pack(side="left", padx=5)
+
     def open_pdf(self, pdf_path):
         if not os.path.exists(pdf_path):
             messagebox.showerror("File Missing", "Could not find the PDF manual in the manuals folder.")

@@ -315,7 +315,11 @@ class Database:
                 )
 
     def delete_work_order(self, wo_id):
-        self._execute("DELETE FROM work_order_steps WHERE work_order_id = %s", (wo_id,))
+        for tbl in ("work_order_steps", "work_order_parts", "work_order_labor"):
+            try:
+                self._execute(f"DELETE FROM {tbl} WHERE work_order_id = %s", (wo_id,))
+            except Exception:
+                pass
         self._execute("DELETE FROM work_orders WHERE id = %s", (wo_id,))
 
     def update_pm_template(self, pm_id, title, asset_name, frequency_days, priority, next_due_date, steps_list):

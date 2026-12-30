@@ -125,6 +125,17 @@ class HistoryView(ctk.CTkFrame):
                     command=lambda wid=wo_id: self.mark_complete(wid)
                 ).pack(side="left", padx=4)
 
+            def quick_del_wo(wid=wo_id, t=title):
+                if messagebox.askyesno("Delete Work Order", f"Permanently delete Work Order #{wid} ({t})?"):
+                    self.db.delete_work_order(wid)
+                    self.refresh_list()
+
+            ctk.CTkButton(
+                btn_frame, text="Delete", width=68,
+                fg_color="#d9534f", hover_color="#b52b27",
+                command=quick_del_wo
+            ).pack(side="left", padx=4)
+
     def export_csv(self):
         orders = self.db.get_work_orders(status_filter=self.status_filter.get() if self.status_filter.get() != "Overdue" else "Open", search_query=self.search_entry.get().strip())
         if self.status_filter.get() == "Overdue":
