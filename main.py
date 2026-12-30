@@ -35,7 +35,7 @@ class MaintenanceApp(ctk.CTk):
         self.sidebar.grid_rowconfigure(9, weight=1)
 
         self.logo_label = ctk.CTkLabel(
-            self.sidebar, text="🔧 CMMS Pro", font=ctk.CTkFont(size=22, weight="bold")
+            self.sidebar, text="🔧 CMMS", font=ctk.CTkFont(size=22, weight="bold")
         )
         self.logo_label.grid(row=0, column=0, padx=20, pady=(25, 20))
 
