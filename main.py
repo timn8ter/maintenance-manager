@@ -283,9 +283,14 @@ class MaintenanceApp(ctk.CTk):
             ctk.CTkLabel(pm_scroll, text="No PMs due in the next 14 days.", text_color="gray").pack(pady=30)
         else:
             for pm in upcoming_pms:
-                pm_id, pm_title, pm_asset, freq, prio, next_due, _ = pm
-                pm_dt = self.db.parse_date(next_due)
-                pm_overdue = pm_dt is not None and pm_dt < today
+                pm_id, pm_title, pm_asset, freq, prio, next_due, _, int_type, freq_hrs, due_hrs = pm
+                if int_type == "Hours":
+                    cur_m = self.db.get_machine_hours(pm_asset)
+                    pm_overdue = cur_m >= float(due_hrs)
+                    next_due = f"{due_hrs:g} hrs (Now: {cur_m:g}h)"
+                else:
+                    pm_dt = self.db.parse_date(next_due)
+                    pm_overdue = pm_dt is not None and pm_dt < today
 
                 p_item = ctk.CTkFrame(pm_scroll, corner_radius=6, fg_color=("gray88", "gray20"))
                 p_item.pack(fill="x", pady=4, padx=4)

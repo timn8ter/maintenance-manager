@@ -158,16 +158,24 @@ class Database:
         )
 
     def generate_wo_from_pm(self, pm_id):
+        self.ensure_meter_columns()
         rows = self._execute(
-            "SELECT id, title, asset_name, frequency_days, priority, next_due_date, steps_text FROM pm_templates WHERE id = %s",
+            """SELECT id, title, asset_name, frequency_days, priority, next_due_date, steps_text,
+                      COALESCE(interval_type, 'Days'), COALESCE(frequency_hours, 0), COALESCE(next_due_hours, 0)
+               FROM pm_templates WHERE id = %s""",
             (pm_id,), fetch=True
         )
         if not rows:
             return
-        _, title, asset_name, freq_days, priority, due_date, steps_text = rows[0]
+        _, title, asset_name, freq_days, priority, due_date, steps_text, int_type, freq_hrs, due_hrs = rows[0]
 
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        desc = f"Scheduled Preventative Maintenance (Every {freq_days} days)"
+        if int_type == "Hours":
+            wo_due = datetime.now().strftime("%m/%d/%Y")
+            desc = f"Scheduled Meter PM (Every {freq_hrs:g} hrs — Triggered at {due_hrs:g} hrs)"
+        else:
+            wo_due = due_date
+            desc = f"Scheduled Preventative Maintenance (Every {freq_days} days)"
 
         conn = self.get_connection()
         cur = conn.cursor()
@@ -175,14 +183,14 @@ class Database:
             cur.execute(
                 """INSERT INTO work_orders (title, asset, priority, status, due_date, description, pm_template_id, created_at)
                    VALUES (%s, %s, %s, 'Open', %s, %s, %s, %s) RETURNING id""",
-                (f"[PM] {title}", asset_name, priority, due_date, desc, pm_id, now)
+                (f"[PM] {title}", asset_name, priority, wo_due, desc, pm_id, now)
             )
             new_wo_id = cur.fetchone()[0]
         else:
             cur.execute(
                 """INSERT INTO work_orders (title, asset, priority, status, due_date, description, pm_template_id, created_at)
                    VALUES (?, ?, ?, 'Open', ?, ?, ?, ?)""",
-                (f"[PM] {title}", asset_name, priority, due_date, desc, pm_id, now)
+                (f"[PM] {title}", asset_name, priority, wo_due, desc, pm_id, now)
             )
             new_wo_id = cur.lastrowid
 
@@ -197,12 +205,15 @@ class Database:
         cur.close()
         conn.close()
 
-        try:
+        if int_type == "Hours":
+            cur_meter = self.get_machine_hours(asset_name)
+            base_hrs = max(float(due_hrs), cur_meter)
+            next_hrs = base_hrs + float(freq_hrs)
+            self._execute("UPDATE pm_templates SET next_due_hours = %s WHERE id = %s", (next_hrs, pm_id))
+        else:
             base_dt = self.parse_date(due_date) or datetime.now()
-        except ValueError:
-            base_dt = datetime.now()
-        next_dt = (base_dt + timedelta(days=int(freq_days))).strftime("%m/%d/%Y")
-        self._execute("UPDATE pm_templates SET next_due_date = %s WHERE id = %s", (next_dt, pm_id))
+            next_dt = (base_dt + timedelta(days=int(freq_days))).strftime("%m/%d/%Y")
+            self._execute("UPDATE pm_templates SET next_due_date = %s WHERE id = %s", (next_dt, pm_id))
 
     def get_wo_steps(self, wo_id):
         return self._execute(
@@ -338,13 +349,19 @@ class Database:
 
         sorted_wos = sorted(open_wos, key=wo_sort_key)
 
-        # Upcoming PM templates due within 14 days (or already overdue)
-        all_pms = self.get_all_pm_templates()
+        # Upcoming PM templates (Days due within 14 days OR Hours within 50 hrs)
+        all_pms = self.get_all_pm_templates_full()
         upcoming_pms = []
         for pm in all_pms:
-            pm_dt = self.parse_date(pm[5])
-            if pm_dt and (pm_dt - today).days <= 14:
-                upcoming_pms.append(pm)
+            int_type = pm[7]
+            if int_type == "Hours":
+                cur_m = self.get_machine_hours(pm[2])
+                if cur_m >= (float(pm[9]) - 50):
+                    upcoming_pms.append(pm)
+            else:
+                pm_dt = self.parse_date(pm[5])
+                if pm_dt and (pm_dt - today).days <= 14:
+                    upcoming_pms.append(pm)
 
         return sorted_wos, upcoming_pms
 
@@ -511,18 +528,24 @@ class Database:
 
     # ---------------- AUTO-PM GENERATION & MACHINE HISTORY ---------------- #
 
-    def auto_generate_due_pms(self, lead_days=3):
-        """Automatically generates active work orders for any PM due within lead_days (or overdue)."""
+    def auto_generate_due_pms(self, lead_days=3, lead_hours=25):
+        """Automatically generates active work orders for Days-based or Hours-based PMs coming due."""
         today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        schedules = self.get_all_pm_templates()
+        schedules = self.get_all_pm_templates_full()
         generated_titles = []
 
         for pm in schedules:
-            pm_id, title, asset_name, freq_days, priority, next_due, steps_text = pm
-            due_dt = self.parse_date(next_due)
-            if due_dt and (due_dt - today).days <= lead_days:
-                self.generate_wo_from_pm(pm_id)
-                generated_titles.append(f"{title} ({asset_name})")
+            pm_id, title, asset_name, freq_days, priority, next_due, steps_text, int_type, freq_hrs, due_hrs = pm
+            if int_type == "Hours":
+                cur_hrs = self.get_machine_hours(asset_name)
+                if cur_hrs >= (float(due_hrs) - lead_hours):
+                    self.generate_wo_from_pm(pm_id)
+                    generated_titles.append(f"{title} ({asset_name} @ {due_hrs:g} hrs)")
+            else:
+                due_dt = self.parse_date(next_due)
+                if due_dt and (due_dt - today).days <= lead_days:
+                    self.generate_wo_from_pm(pm_id)
+                    generated_titles.append(f"{title} ({asset_name})")
 
         return generated_titles
 
@@ -563,3 +586,62 @@ class Database:
             (asset_name,), fetch=True
         )
         return rows[0] if rows else None
+
+    # ---------------- HOURS-BASED PM & METER TRACKING ---------------- #
+
+    def ensure_meter_columns(self):
+        for stmt in [
+            "ALTER TABLE equipment ADD COLUMN current_hours REAL DEFAULT 0.0",
+            "ALTER TABLE pm_templates ADD COLUMN interval_type TEXT DEFAULT 'Days'",
+            "ALTER TABLE pm_templates ADD COLUMN frequency_hours REAL DEFAULT 0.0",
+            "ALTER TABLE pm_templates ADD COLUMN next_due_hours REAL DEFAULT 0.0"
+        ]:
+            try:
+                self._execute(stmt)
+            except Exception:
+                pass
+
+    def get_machine_hours(self, asset_name):
+        self.ensure_meter_columns()
+        rows = self._execute("SELECT current_hours FROM equipment WHERE asset_name = %s", (asset_name,), fetch=True)
+        if rows and rows[0][0] is not None:
+            return float(rows[0][0])
+        return 0.0
+
+    def update_machine_hours(self, asset_name, new_hours):
+        self.ensure_meter_columns()
+        self._execute("UPDATE equipment SET current_hours = %s WHERE asset_name = %s", (float(new_hours), asset_name))
+
+    def save_pm_full(self, pm_id, title, asset_name, interval_type, freq_val, priority, next_due_date, next_due_hours, steps_list):
+        self.ensure_meter_columns()
+        steps_text = "\n".join(steps_list)
+        freq_days = int(freq_val) if interval_type == "Days" else 0
+        freq_hrs = float(freq_val) if interval_type == "Hours" else 0.0
+        due_date_str = next_due_date if interval_type == "Days" else ""
+        due_hrs_val = float(next_due_hours) if interval_type == "Hours" else 0.0
+
+        if pm_id is None:
+            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            self._execute(
+                """INSERT INTO pm_templates
+                   (title, asset_name, frequency_days, priority, next_due_date, steps_text, created_at, interval_type, frequency_hours, next_due_hours)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                (title, asset_name, freq_days, priority, due_date_str, steps_text, now, interval_type, freq_hrs, due_hrs_val)
+            )
+        else:
+            self._execute(
+                """UPDATE pm_templates
+                   SET title = %s, asset_name = %s, frequency_days = %s, priority = %s, next_due_date = %s,
+                       steps_text = %s, interval_type = %s, frequency_hours = %s, next_due_hours = %s
+                   WHERE id = %s""",
+                (title, asset_name, freq_days, priority, due_date_str, steps_text, interval_type, freq_hrs, due_hrs_val, pm_id)
+            )
+
+    def get_all_pm_templates_full(self):
+        self.ensure_meter_columns()
+        return self._execute(
+            """SELECT id, title, asset_name, frequency_days, priority, next_due_date, steps_text,
+                      COALESCE(interval_type, 'Days'), COALESCE(frequency_hours, 0), COALESCE(next_due_hours, 0)
+               FROM pm_templates ORDER BY id DESC""",
+            fetch=True
+        )

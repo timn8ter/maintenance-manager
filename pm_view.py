@@ -29,7 +29,7 @@ class PMView(ctk.CTkFrame):
         for widget in self.pm_scroll.winfo_children():
             widget.destroy()
 
-        schedules = self.db.get_all_pm_templates()
+        schedules = self.db.get_all_pm_templates_full()
 
         if not schedules:
             ctk.CTkLabel(
@@ -40,8 +40,9 @@ class PMView(ctk.CTkFrame):
             return
 
         for row in schedules:
-            pm_id, title, asset_name, freq_days, priority, next_due, steps_text = row
+            pm_id, title, asset_name, freq_days, priority, next_due, steps_text, int_type, freq_hrs, next_due_hrs = row
             steps_count = len([s for s in (steps_text or "").splitlines() if s.strip()])
+            cur_meter = self.db.get_machine_hours(asset_name)
 
             card = ctk.CTkFrame(self.pm_scroll, corner_radius=8)
             card.pack(fill="x", pady=5, padx=5)
@@ -53,7 +54,11 @@ class PMView(ctk.CTkFrame):
                 info, text=f"{title}   [{asset_name}]", font=ctk.CTkFont(size=16, weight="bold")
             ).pack(anchor="w")
 
-            sub = f"Repeats every {freq_days} days  |  Next Due: {next_due}  |  Priority: {priority}  |  Checklist Steps: {steps_count}"
+            if int_type == "Hours":
+                sub = f"Repeats every {freq_hrs:g} hrs  |  Next Due @ {next_due_hrs:g} hrs (Current Meter: {cur_meter:g} hrs)  |  Priority: {priority}  |  Steps: {steps_count}"
+            else:
+                sub = f"Repeats every {freq_days} days  |  Next Due: {next_due}  |  Priority: {priority}  |  Checklist Steps: {steps_count}"
+
             ctk.CTkLabel(info, text=sub, font=ctk.CTkFont(size=12), text_color="gray70").pack(anchor="w", pady=(2, 0))
 
             btns = ctk.CTkFrame(card, fg_color="transparent")
@@ -71,7 +76,7 @@ class PMView(ctk.CTkFrame):
             ).pack(side="left", padx=5)
 
     def trigger_pm(self, pm_id, title):
-        if messagebox.askyesno("Generate PM Work Order", f"Create an active Work Order now for '{title}' and advance its next due date?"):
+        if messagebox.askyesno("Generate PM Work Order", f"Create an active Work Order now for '{title}' and advance its next due target?"):
             self.db.generate_wo_from_pm(pm_id)
             self.refresh_list()
             messagebox.showinfo("Work Order Created", "PM Work Order created! View it in 'Work Orders & History' to check off steps.")
@@ -87,7 +92,7 @@ class PMView(ctk.CTkFrame):
 
         popup = ctk.CTkToplevel(self)
         popup.title("Edit PM Schedule" if is_edit else "Create Preventative Maintenance Schedule")
-        popup.geometry("600x590")
+        popup.geometry("620x640")
         popup.grab_set()
 
         ctk.CTkLabel(
@@ -104,28 +109,39 @@ class PMView(ctk.CTkFrame):
         asset_menu.pack(fill="x", pady=(2, 10))
 
         ctk.CTkLabel(form, text="PM Task Name *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        title_entry = ctk.CTkEntry(form, placeholder_text="e.g., Monthly Gearbox & Belt Inspection")
+        title_entry = ctk.CTkEntry(form, placeholder_text="e.g., 500-Hour Hydraulic Filter Service")
         if is_edit:
             title_entry.insert(0, existing_row[1])
         title_entry.pack(fill="x", pady=(2, 10))
 
+        # Schedule Type Switch (Days vs. Operating Hours)
+        type_row = ctk.CTkFrame(form, fg_color="transparent")
+        type_row.pack(fill="x", pady=(0, 10))
+        ctk.CTkLabel(type_row, text="Schedule Based On:", font=ctk.CTkFont(weight="bold")).pack(side="left", padx=(0, 12))
+
+        init_type = existing_row[7] if is_edit else "Days"
+        type_switch = ctk.CTkSegmentedButton(type_row, values=["Days", "Hours"])
+        type_switch.set(init_type)
+        type_switch.pack(side="left")
+
+        # Dynamic Interval & Next Target Row
         row = ctk.CTkFrame(form, fg_color="transparent")
         row.pack(fill="x", pady=(0, 10))
         row.grid_columnconfigure((0, 1, 2), weight=1)
 
         f_col = ctk.CTkFrame(row, fg_color="transparent")
         f_col.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        ctk.CTkLabel(f_col, text="Repeat Every (Days) *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+        freq_lbl = ctk.CTkLabel(f_col, text="Repeat Every (Days) *", font=ctk.CTkFont(weight="bold"))
+        freq_lbl.pack(anchor="w")
         freq_entry = ctk.CTkEntry(f_col)
-        freq_entry.insert(0, str(existing_row[3]) if is_edit else "30")
         freq_entry.pack(fill="x", pady=(2, 0))
 
         d_col = ctk.CTkFrame(row, fg_color="transparent")
         d_col.grid(row=0, column=1, sticky="ew", padx=(0, 8))
-        ctk.CTkLabel(d_col, text="Next Due Date *", font=ctk.CTkFont(weight="bold")).pack(anchor="w")
-        due_entry = ctk.CTkEntry(d_col)
-        due_entry.insert(0, existing_row[5] if is_edit else datetime.now().strftime("%m/%d/%Y"))
-        due_entry.pack(fill="x", pady=(2, 0))
+        target_lbl = ctk.CTkLabel(d_col, text="Next Due Date *", font=ctk.CTkFont(weight="bold"))
+        target_lbl.pack(anchor="w")
+        target_entry = ctk.CTkEntry(d_col)
+        target_entry.pack(fill="x", pady=(2, 0))
 
         p_col = ctk.CTkFrame(row, fg_color="transparent")
         p_col.grid(row=0, column=2, sticky="ew")
@@ -134,11 +150,37 @@ class PMView(ctk.CTkFrame):
         prio_menu.set(existing_row[4] if is_edit else "Medium")
         prio_menu.pack(fill="x", pady=(2, 0))
 
+        def on_mode_change(mode):
+            freq_entry.delete(0, "end")
+            target_entry.delete(0, "end")
+            if mode == "Hours":
+                freq_lbl.configure(text="Repeat Every (Hours) *")
+                target_lbl.configure(text="Next Due at Meter Hrs *")
+                if is_edit and existing_row[7] == "Hours":
+                    freq_entry.insert(0, f"{existing_row[8]:g}")
+                    target_entry.insert(0, f"{existing_row[9]:g}")
+                else:
+                    cur_m = self.db.get_machine_hours(asset_menu.get())
+                    freq_entry.insert(0, "500")
+                    target_entry.insert(0, f"{cur_m + 500:g}")
+            else:
+                freq_lbl.configure(text="Repeat Every (Days) *")
+                target_lbl.configure(text="Next Due Date (MM/DD/YYYY) *")
+                if is_edit and existing_row[7] == "Days":
+                    freq_entry.insert(0, str(existing_row[3]))
+                    target_entry.insert(0, existing_row[5])
+                else:
+                    freq_entry.insert(0, "30")
+                    target_entry.insert(0, datetime.now().strftime("%m/%d/%Y"))
+
+        type_switch.configure(command=on_mode_change)
+        on_mode_change(init_type)
+
         ctk.CTkLabel(
             form, text="Checklist Steps (Enter ONE step per line):", font=ctk.CTkFont(weight="bold")
         ).pack(anchor="w", pady=(5, 2))
 
-        steps_box = ctk.CTkTextbox(form, height=170)
+        steps_box = ctk.CTkTextbox(form, height=160)
         if is_edit:
             steps_box.insert("1.0", existing_row[6] or "")
         else:
@@ -148,8 +190,9 @@ class PMView(ctk.CTkFrame):
         def save_pm():
             title = title_entry.get().strip()
             asset = asset_menu.get()
+            mode = type_switch.get()
             freq_str = freq_entry.get().strip()
-            due_str = due_entry.get().strip()
+            target_str = target_entry.get().strip()
             steps_list = [s.strip() for s in steps_box.get("1.0", "end").splitlines() if s.strip()]
 
             if not title or not steps_list:
@@ -157,24 +200,36 @@ class PMView(ctk.CTkFrame):
                 return
 
             try:
-                freq_days = int(freq_str)
-                if freq_days <= 0:
+                freq_val = float(freq_str) if mode == "Hours" else int(freq_str)
+                if freq_val <= 0:
                     raise ValueError
             except ValueError:
-                messagebox.showwarning("Invalid Frequency", "Repeat Every (Days) must be a positive whole number.", parent=popup)
+                messagebox.showwarning("Invalid Interval", f"Repeat Every ({mode}) must be greater than 0.", parent=popup)
                 return
 
-            try:
-                datetime.strptime(due_str, "%m/%d/%Y")
-            except ValueError:
-                messagebox.showwarning("Invalid Date", "Next Due Date must be MM/DD/YYYY.", parent=popup)
-                return
-
-            if is_edit:
-                self.db.update_pm_template(existing_row[0], title, asset, freq_days, prio_menu.get(), due_str, steps_list)
+            next_date_val = ""
+            next_hrs_val = 0.0
+            if mode == "Hours":
+                try:
+                    next_hrs_val = float(target_str)
+                    if next_hrs_val < 0:
+                        raise ValueError
+                except ValueError:
+                    messagebox.showwarning("Invalid Meter Hours", "Next Due at Meter Hrs must be a valid number (e.g., 2500).", parent=popup)
+                    return
             else:
-                self.db.add_pm_template(title, asset, freq_days, prio_menu.get(), due_str, steps_list)
+                try:
+                    datetime.strptime(target_str, "%m/%d/%Y")
+                    next_date_val = target_str
+                except ValueError:
+                    messagebox.showwarning("Invalid Date", "Next Due Date must be formatted as MM/DD/YYYY.", parent=popup)
+                    return
 
+            self.db.save_pm_full(
+                existing_row[0] if is_edit else None,
+                title, asset, mode, freq_val, prio_menu.get(),
+                next_date_val, next_hrs_val, steps_list
+            )
             popup.destroy()
             self.refresh_list()
             messagebox.showinfo("Saved", f"PM Schedule '{title}' saved!")

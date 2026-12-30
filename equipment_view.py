@@ -81,12 +81,32 @@ class EquipmentView(ctk.CTkFrame):
                 specs.append(f"📷 {len(img_list)} Photo(s)")
             if pdf_list:
                 specs.append(f"📄 {len(pdf_list)} PDF(s)")
+            cur_hrs = self.db.get_machine_hours(name)
+            specs.append(f"⏱️ Meter: {cur_hrs:g} hrs")
 
             sub_text = "  |  ".join(specs) if specs else "No manufacturer/model details recorded"
             ctk.CTkLabel(info_frame, text=sub_text, font=ctk.CTkFont(size=12), text_color="gray70").pack(anchor="w", pady=(2, 0))
 
             btns = ctk.CTkFrame(card, fg_color="transparent")
             btns.pack(side="right", padx=15, pady=10)
+
+            def prompt_meter(m_name=name, old_h=cur_hrs):
+                dialog = ctk.CTkInputDialog(text=f"Enter current operating hours for {m_name}\n(Previous: {old_h:g} hrs):", title="Update Hour Meter")
+                val_str = dialog.get_input()
+                if val_str is not None and val_str.strip():
+                    try:
+                        new_h = float(val_str.strip())
+                        if new_h < 0:
+                            raise ValueError
+                        self.db.update_machine_hours(m_name, new_h)
+                        self.refresh_list()
+                    except ValueError:
+                        messagebox.showwarning("Invalid Hours", "Please enter a valid positive number.")
+
+            ctk.CTkButton(
+                btns, text="Log Hours", width=85, fg_color="#3b7a57", hover_color="#2e6145",
+                command=prompt_meter
+            ).pack(side="left", padx=4)
 
             ctk.CTkButton(
                 btns, text="Edit", width=70, fg_color="#d9822b", hover_color="#b5691e",
